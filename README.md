@@ -76,14 +76,14 @@ literal `C-a` to the pane. Its theme is set by `toggle-theme` (see
 | `M-#` | `M-3` with the bottom-left pane as short as herdr allows (10% of the tab) |
 | `i` / `I` | Issue tree list / new issue tree ([issue-tree](herdr/plugins/issue-tree/README.md)) |
 | `S` | List of this pane's stack, with a preview of each terminal ([pane-stack](herdr/plugins/pane-stack/README.md)) |
-| `M-c` / `M-n` / `M-p` / `M-x` | Add / next / previous / close terminal in this pane's stack |
-| `m` | Mark or unmark this pane ([herdr-mark](https://github.com/y4le/herdr-mark)) |
+| `C-c` / `C-n` / `C-p` / `C-x` | Add / next / previous / close terminal in this pane's stack |
+| `C-m` | Move the marked pane into this pane's stack |
+| `m` | Mark or unmark this pane |
 | `C-h` / `C-j` / `C-k` / `C-l` | Join the marked pane left of / below / above / right of this pane |
 | `C-s` | Swap the marked pane with this pane |
 
-herdr-mark is installed from GitHub (`herdr plugin install y4le/herdr-mark`) and
-pane-stack is built and linked by its own `install.sh` (see its README); without them their
-keys do nothing.
+pane-stack, which also holds the marked pane, is built and linked by its own `install.sh`
+(see its README); without it its keys do nothing.
 
 In workspace navigation (`C-a w`), `j` / `k` move between workspaces and `C-j` / `C-k`
 between panes. The layout presets are `herdr/scripts/pane-layout.sh`.

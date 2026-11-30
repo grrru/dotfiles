@@ -1,7 +1,7 @@
 # 설치: ./install.sh (빌드 후 링크) · 빌드만: ./install.sh --build · 키는 dotfiles herdr/config.toml 에 있다
 id = "dotfiles.pane-stack"
 name = "Pane Stack"
-version = "0.4.3"
+version = "0.5.0"
 min_herdr_version = "0.9.5"
 description = "pane 한 자리에 여러 터미널을 스택으로 쌓아 두고 하나씩 바꿔 보여 준다. 보이지 않는 터미널은 같은 workspace 의 보관 탭에 둔다"
 platforms = ["linux", "macos"]
@@ -56,6 +56,55 @@ id = "close"
 title = "Pane stack: 터미널 닫기"
 contexts = ["pane"]
 command = ["./pane-stack", "close"]
+
+[[actions]]
+id = "adopt"
+title = "Pane stack: 표시한 pane 을 이 스택에 넣기"
+contexts = ["pane"]
+command = ["./pane-stack", "adopt"]
+
+# 표시(mark): pane 하나를 표시해 두고 다른 pane 에서 붙이기·바꾸기·스택에 넣기를 한다.
+[[actions]]
+id = "mark"
+title = "Pane mark: 표시/해제"
+contexts = ["pane"]
+command = ["./pane-stack", "mark", "toggle"]
+
+[[actions]]
+id = "join-left"
+title = "Pane mark: 표시한 pane 을 이 pane 왼쪽에 붙이기"
+contexts = ["pane"]
+command = ["./pane-stack", "mark", "join", "left"]
+
+[[actions]]
+id = "join-down"
+title = "Pane mark: 표시한 pane 을 이 pane 아래에 붙이기"
+contexts = ["pane"]
+command = ["./pane-stack", "mark", "join", "down"]
+
+[[actions]]
+id = "join-up"
+title = "Pane mark: 표시한 pane 을 이 pane 위에 붙이기"
+contexts = ["pane"]
+command = ["./pane-stack", "mark", "join", "up"]
+
+[[actions]]
+id = "join-right"
+title = "Pane mark: 표시한 pane 을 이 pane 오른쪽에 붙이기"
+contexts = ["pane"]
+command = ["./pane-stack", "mark", "join", "right"]
+
+[[actions]]
+id = "swap"
+title = "Pane mark: 표시한 pane 과 이 pane 자리 바꾸기"
+contexts = ["pane"]
+command = ["./pane-stack", "mark", "swap"]
+
+[[actions]]
+id = "mark-clear"
+title = "Pane mark: 표시 지우기"
+contexts = ["global"]
+command = ["./pane-stack", "mark", "clear"]
 
 # 스택 목록 popup 본체. 고른 터미널을 자리로 가져오고, 터미널 화면을 미리 보여 준다.
 [[panes]]

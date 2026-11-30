@@ -6,6 +6,13 @@
 //	pane-stack close          close this terminal and show the stack's next one
 //	pane-stack goto <pane>    show that terminal of this pane's stack
 //	pane-stack drop <pane>    close that terminal of this pane's stack (the shown one as close does)
+//	pane-stack adopt          move the marked pane into this pane's stack, parked
+//	pane-stack mark toggle    mark this pane, or unmark it; one pane is marked at a time
+//	pane-stack mark join <left|down|up|right>
+//	                          move the marked pane beside this pane
+//	pane-stack mark swap      swap the marked pane and this pane
+//	pane-stack mark clear     unmark every pane and drop a broken swap's tokens
+//	pane-stack mark get       print the marked pane (exit 1 when none)
 //	pane-stack pick           list the slot's stack in a herdr popup (plugin action)
 //	pane-stack picker         the popup itself
 //	pane-stack hook           handle the herdr event in $HERDR_PLUGIN_EVENT (event hooks)
@@ -39,7 +46,8 @@ import (
 	"os"
 )
 
-const usage = `pane-stack new | next | prev | close | goto <pane> | drop <pane>
+const usage = `pane-stack new | next | prev | close | goto <pane> | drop <pane> | adopt
+pane-stack mark toggle | join <left|down|up|right> | swap | clear | get
 pane-stack pick | picker | hook | restore
 `
 
@@ -49,6 +57,9 @@ func main() {
 }
 
 func dispatch(args []string) int {
+	if len(args) > 0 && args[0] == "mark" {
+		return dispatchMark(args[1:])
+	}
 	cmd, target := "", ""
 	switch len(args) {
 	case 1:
@@ -77,7 +88,7 @@ func dispatch(args []string) int {
 		return cmdPicker()
 	case "preview":
 		return cmdPreview(target)
-	case "new", "next", "prev", "close", "goto", "drop":
+	case "new", "next", "prev", "close", "goto", "drop", "adopt":
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return 2
@@ -98,10 +109,52 @@ func dispatch(args []string) int {
 		c.cmdGoto(target)
 	case "drop":
 		c.cmdDrop(target)
+	case "adopt":
+		c.cmdAdopt()
 	}
 	if p := firstPaneIn(c.W, c.Tab); p != "" {
 		relayout(p)
 	}
+	save()
+	return 0
+}
+
+func dispatchMark(args []string) int {
+	sub, dir := "", ""
+	switch len(args) {
+	case 1:
+		sub = args[0]
+	case 2:
+		sub, dir = args[0], args[1]
+	}
+	validDir := dir == "left" || dir == "down" || dir == "up" || dir == "right"
+	if (sub == "join") != validDir || (sub != "join" && dir != "") {
+		fmt.Fprint(os.Stderr, usage)
+		return 2
+	}
+	switch sub {
+	case "get":
+		return cmdMarkGet()
+	case "toggle", "join", "swap", "clear":
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		return 2
+	}
+	lock()
+	defer unlock()
+	switch sub {
+	case "toggle":
+		cmdMarkToggle()
+		return 0
+	case "clear":
+		cmdMarkClear()
+		return 0
+	case "join":
+		cmdJoin(dir)
+	case "swap":
+		cmdSwap()
+	}
+	// The moves may have reshaped a stack's slot.
 	save()
 	return 0
 }

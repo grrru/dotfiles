@@ -477,6 +477,313 @@ check "esc closes the picker" wait_for screen_has "$P" PICKER-42
 check "the pick action opens the popup" eq "$(HERDR_PANE_ID=$n1 h plugin action invoke pick --plugin dotfiles.pane-stack >/dev/null && sleep 1 &&
   h plugin log list --plugin dotfiles.pane-stack | jq -r '[.result.logs[] | select(.action_id == "pick")] | last | .exit_code')" 0
 
+echo "# mark, join and swap"
+# arrangement <a> <b>: where b sits relative to a.
+arrangement() {
+  h pane layout --pane "$1" | jq -r --arg a "$1" --arg b "$2" '
+    .result.layout.panes as $p
+    | ($p[] | select(.pane_id == $a) | .rect) as $ra
+    | ($p[] | select(.pane_id == $b) | .rect) as $rb
+    | if $rb.x > $ra.x then "right-of" elif $rb.x < $ra.x then "left-of"
+      elif $rb.y > $ra.y then "below" elif $rb.y < $ra.y then "above" else "same" end'
+}
+# geometry <pane>: "id@x,y" for every pane in its tab, top-left first.
+geometry() {
+  h pane layout --pane "$1" |
+    jq -r '[.result.layout.panes | sort_by(.rect.y, .rect.x)[] | "\(.pane_id)@\(.rect.x),\(.rect.y)"] | join(" ")'
+}
+marked() { h pane list | jq -r '[.result.panes[] | select(.tokens.mark == "1") | .pane_id] | join(" ")'; }
+tab_count() { h tab list --workspace "$1" | jq '.result.tabs | length'; }
+rect_json() { h pane layout --pane "$1" | jq -c --arg id "$1" '.result.layout.panes[] | select(.pane_id == $id) | .rect'; }
+splits_of() { h pane layout --pane "$1" | jq -c '.result.layout.splits | map({direction, ratio, rect})'; }
+shape_of() { h pane layout --pane "$1" | jq -c '.result.layout | {splits: [.splits[] | {direction, ratio, rect}], panes: [.panes[].rect]}'; }
+by_terminal() { h pane list | jq -r --arg id "$1" '.result.panes[] | select(.terminal_id == $id) | .pane_id'; }
+terminal_of() { h pane get "$1" | jq -r .result.pane.terminal_id; }
+view() { h api snapshot | jq -r ".result.snapshot.$1"; }
+lone_workspace() {
+  ws=$(h workspace create --label mark --cwd /tmp --no-focus | jq -r '.result.workspace.workspace_id')
+  first=$(h pane list --workspace "$ws" | jq -r '.result.panes[0].pane_id')
+}
+
+lone_workspace
+a=$first
+b=$(split "$a" right 0.5)
+run "$b" mark toggle
+check "toggle marks the pane" eq "$(marked)" "$b"
+run "$a" mark toggle
+check "toggling another pane moves the mark" eq "$(marked)" "$a"
+check "the old mark's title goes" eq "$(title "$b")" ""
+check "the marked pane's title" eq "$(title "$a")" "◆ marked"
+run "$a" mark toggle
+check "toggling the marked pane unmarks it" eq "$(marked)" ""
+check "and clears its title" eq "$(title "$a")" ""
+run "$a" mark get
+check "get without a mark exits 1" eq "$rc" 1
+
+for dir in down left up right; do
+  run "$a" mark toggle
+  run "$b" mark join "$dir"
+  want=$(case $dir in right) echo right-of ;; down) echo below ;; left) echo left-of ;; up) echo above ;; esac)
+  check "same-tab join $dir" eq "$rc:$(arrangement "$b" "$a"):$(tab_count "$ws"):$(marked)" "0:$want:1:"
+done
+
+before=$(geometry "$a")
+run "$a" mark toggle
+run "$b" mark swap
+check "same-tab swap exchanges the two" eq "$rc:$(geometry "$a"):$(marked)" "0:$(sed "s/$a@/X@/; s/$b@/$a@/; s/X@/$b@/" <<<"$before"):"
+
+c=$(h tab create --workspace "$ws" --no-focus | jq -r .result.root_pane.pane_id)
+run "$a" mark toggle
+run "$c" mark join right
+check "cross-tab join" eq "$rc:$(tab_of "$a"):$(arrangement "$c" "$a"):$(marked)" "0:$(tab_of "$c"):right-of:"
+
+run "$b" mark toggle
+h pane zoom "$c" --on >/dev/null
+run "$c" mark join down
+check "a zoomed tab is refused" eq "$rc" 1
+h pane zoom "$c" --off >/dev/null
+run "$b" mark clear
+check "clear unmarks" eq "$(marked)" ""
+
+ws1=$ws
+lone_workspace
+ws2=$ws
+d=$first
+ws=$ws1
+run "$a" mark toggle
+run "$d" mark join down
+moved=$(h pane layout --pane "$d" | jq -r --arg d "$d" '.result.layout.panes[] | select(.pane_id != $d) | .pane_id')
+check "cross-workspace join gives the pane a new id" eq "$rc:${moved%%:*}:$(arrangement "$d" "$moved"):$(title "$moved"):$(marked)" "0:$ws2:below::"
+
+old_b_tab=$(tab_of "$b") old_c_tab=$(tab_of "$c")
+run "$b" mark toggle
+run "$c" mark swap
+check "cross-tab swap keeps the two tab ids" eq "$rc:$(tab_of "$b"):$(tab_of "$c"):$(marked)" "0:$old_c_tab:$old_b_tab:"
+
+old_c_rect=$(rect_json "$c") old_d_rect=$(rect_json "$d")
+c_term=$(terminal_of "$c") d_term=$(terminal_of "$d")
+run "$c" mark toggle
+run "$d" mark swap
+new_c=$(by_terminal "$c_term") new_d=$(by_terminal "$d_term")
+check "cross-workspace swap moves each pane into the other's workspace" eq "$rc:${new_c%%:*}:${new_d%%:*}" "0:$ws2:$ws1"
+check "and into the other's rectangle" eq "$(rect_json "$new_c") $(rect_json "$new_d")" "$old_d_rect $old_c_rect"
+check "the marked pane has focus" eq "$(h pane layout --pane "$new_c" | jq -r .result.layout.focused_pane_id)" "$new_c"
+
+lone_workspace
+sa_ws=$ws sa=$first sa_tab=$(tab_of "$first")
+lone_workspace
+sb_ws=$ws sb=$first sb_tab=$(tab_of "$first")
+before_view=$(view focused_workspace_id)
+run "$sa" mark toggle
+run "$sb" mark swap
+check "two lone panes swap without losing their tabs" eq "$rc:$(tab_count "$sa_ws"):$(tab_count "$sb_ws")" "0:1:1"
+check "both tabs keep their ids" eq "$(h tab list --workspace "$sa_ws" | jq -r '.result.tabs[0].tab_id') $(h tab list --workspace "$sb_ws" | jq -r '.result.tabs[0].tab_id')" "$sa_tab $sb_tab"
+check "no helper pane is left" eq "$(h pane list | jq '[.result.panes[] | select(.tokens.swap_helper == "1")] | length')" 0
+check "the view stays put" eq "$(view focused_workspace_id):$(marked)" "$before_view:"
+
+lone_workspace
+cm=$first
+cx=$(split "$cm" right 0.5)
+split "$cx" down 0.5 >/dev/null
+cm_ws=$ws
+lone_workspace
+ct=$first
+before_m_splits=$(splits_of "$cm") before_t_splits=$(splits_of "$ct")
+before_m_rect=$(rect_json "$cm") before_t_rect=$(rect_json "$ct")
+cm_pid=$(shell_pid "$cm") ct_pid=$(shell_pid "$ct")
+cm_term=$(terminal_of "$cm") ct_term=$(terminal_of "$ct")
+run "$cm" mark toggle
+run "$ct" mark swap
+new_m=$(by_terminal "$cm_term") new_t=$(by_terminal "$ct_term")
+check "swap out of a nested split" eq "$rc:${new_m%%:*}:${new_t%%:*}" "0:${ct%%:*}:$cm_ws"
+check "each pane takes the other's rectangle" eq "$(rect_json "$new_m") $(rect_json "$new_t")" "$before_t_rect $before_m_rect"
+check "both tabs keep their splits" eq "$(splits_of "$new_t") $(splits_of "$new_m")" "$before_m_splits $before_t_splits"
+check "the shells keep running" eq "$(shell_pid "$new_m") $(shell_pid "$new_t")" "$cm_pid $ct_pid"
+
+lone_workspace
+fm=$first
+split "$fm" right 0.5 >/dev/null
+lone_workspace
+ft=$first
+fm_term=$(terminal_of "$fm")
+fm_shape=$(shape_of "$fm") ft_shape=$(shape_of "$ft")
+run "$fm" mark toggle
+cat >"$tmp/fail-shim.sh" <<EOF
+#!/usr/bin/env bash
+# Refuses the second pane move and forwards everything else.
+if [[ \$1 == pane && \$2 == move ]]; then
+  n=\$((\$(cat "$tmp/move-count") + 1))
+  echo "\$n" >"$tmp/move-count"
+  if ((n == 2)); then
+    echo '{"result":{"move_result":{"changed":false,"reason":"injected"}}}'
+    exit 0
+  fi
+fi
+exec "$herdr_bin" "\$@"
+EOF
+chmod +x "$tmp/fail-shim.sh"
+echo 0 >"$tmp/move-count"
+herdr_real=$herdr_bin
+herdr_bin=$tmp/fail-shim.sh
+run "$ft" mark swap
+herdr_bin=$herdr_real
+restored=$(by_terminal "$fm_term")
+check "a refused second move fails the swap" eq "$rc" 1
+check "and restores both layouts" eq "$(shape_of "$restored") $(shape_of "$ft")" "$fm_shape $ft_shape"
+check "the pane stays marked" eq "$(marked)" "$restored"
+check "no peer token is left" eq "$(h pane list | jq '[.result.panes[] | select(.tokens["swap-peer"] == "1")] | length')" 0
+run "$ft" mark clear
+
+lone_workspace
+vm=$first
+split "$vm" right 0.5 >/dev/null
+vt_info=$(h tab create --workspace "$ws" --no-focus)
+vt=$(jq -r .result.root_pane.pane_id <<<"$vt_info")
+vt_tab=$(jq -r .result.tab.tab_id <<<"$vt_info")
+h workspace focus "$ws" >/dev/null
+h tab focus "$vt_tab" >/dev/null
+run "$vm" mark toggle
+run "$vt" mark swap
+check "swap returns to the viewed tab with the marked pane focused" eq "$rc:$(view focused_tab_id):$(view focused_pane_id):$(marked)" "0:$vt_tab:$vm:"
+
+echo "# mark on a stacked terminal"
+l_c_m
+run "$M" new
+s1=$(focused)
+run "$s1" mark toggle
+check "the mark leads the stack's title" eq "$(title "$s1" | sed 's/:[^] ]*/:x/g')" "◆ ⧉ 1:x [2:x]"
+run "$s1" next
+check "a switch keeps the mark in the title" eq "$(title "$s1" | sed 's/:[^] ]*/:x/g')" "◆ ⧉ 1:x [2:x]"
+run "$M" next
+run "$s1" mark toggle
+check "unmarking restores the stack's title" eq "$(title "$s1" | sed 's/:[^] ]*/:x/g')" "⧉ 1:x [2:x]"
+
+echo "# join and swap take a terminal out of its stack"
+# Mark the shown terminal, switch, then join it below the terminal shown now.
+l_c_m
+run "$M" new
+n1=$(focused)
+G=$(token "$M" ps_stack)
+run "$n1" mark toggle
+run "$n1" next
+run "$M" mark join down
+check "join out of the parking tab exits 0" eq "$rc" 0
+check "the terminal lands below the shown one" eq "$(tab_of "$n1"):$(arrangement "$M" "$n1")" "$main_tab:below"
+check "it leaves the stack, which dissolves" eq "$(token "$n1" ps_stack):$(token "$M" ps_stack):$(title "$n1"):$(title "$M")" ":::"
+check "the main tab has four panes" eq "$(count_in_tab "$main_tab")" 4
+
+# A shown terminal joined elsewhere hands its slot to the stack's next terminal.
+l_c_m
+run "$M" new
+n1=$(focused)
+run "$n1" new
+n2=$(focused)
+G=$(token "$M" ps_stack)
+slot=$(rect_of "$n2")
+run "$n2" mark toggle
+run "$L" mark join down
+check "join of a shown terminal exits 0" eq "$rc" 0
+check "the stack's next terminal fills the slot" eq "$(rect_of "$M"):$(tab_of "$M")" "$slot:$main_tab"
+check "the joined terminal leaves the stack" eq "$(token "$n2" ps_stack):$(stack_panes "$G")" ":$M $n1 "
+check "it sits below the current pane" eq "$(arrangement "$L" "$n2")" below
+
+# A swap trades stack membership: the pane that takes the slot joins the stack.
+X=$(h tab create --workspace "$ws" --no-focus | jq -r .result.root_pane.pane_id)
+run "$M" mark toggle
+run "$X" mark swap
+check "swap of a shown terminal exits 0" eq "$rc" 0
+check "the other pane takes the slot and the stack place" eq "$(rect_of "$X"):$(stack_panes "$G")" "$slot:$X $n1 "
+check "the swapped-out terminal leaves the stack" eq "$(token "$M" ps_stack):$(title "$M")" ":"
+run "$X" next
+check "next still walks the stack" eq "$(focused)" "$n1"
+
+echo "# adopt"
+# A plain pane from the same tab joins a pane that has no stack yet.
+l_c_m
+run "$M" mark toggle
+was=$(focused)
+run "$C" adopt
+G=$(token "$C" ps_stack)
+check "adopt exits 0" eq "$rc" 0
+check "a stack forms with the marked pane last" eq "$(stack_panes "$G")" "$C $M "
+check "the marked pane is parked" eq "$(tab_of "$M")" "$(park_tab)"
+check "the mark is cleared" eq "$(marked)" ""
+check "focus stays" eq "$(focused)" "$was"
+check "the place the marked pane left closes" eq "$(count_in_tab "$main_tab")" 2
+run "$C" next
+check "next brings the adopted pane" eq "$(focused)" "$M"
+run "$M" next
+
+# A pane from another tab and a pane from another workspace.
+own_ws=$ws
+other_tab=$(h tab create --workspace "$ws" --no-focus | jq -r .result.root_pane.pane_id)
+split "$other_tab" right 0.5 >/dev/null
+run "$other_tab" mark toggle
+run "$C" adopt
+check "a pane from another tab joins at the end" eq "$(stack_panes "$G")" "$C $M $other_tab "
+lone_workspace
+far=$first
+far_term=$(terminal_of "$far")
+split "$far" down 0.5 >/dev/null
+ws=$own_ws
+run "$far" mark toggle
+was=$(focused)
+run "$C" adopt
+far_new=$(by_terminal "$far_term")
+check "a pane from another workspace moves in with a new id" eq "$rc:${far_new%%:*}:$(tab_of "$far_new")" "0:$own_ws:$(park_tab)"
+check "and joins the stack" eq "$(stack_panes "$G")" "$C $M $other_tab $far_new "
+check "the view stays" eq "$(focused)" "$was"
+
+# The shown terminal of another stack hands its slot to that stack's next terminal.
+l_c_m
+run "$M" new
+mn=$(focused)
+mslot=$(rect_of "$mn")
+run "$mn" mark toggle
+# The action runs on the focused pane.
+h pane focus --pane "$mn" --direction up >/dev/null
+was=$(focused)
+run "$C" adopt
+K=$(token "$C" ps_stack)
+check "adopt out of a slot exits 0" eq "$rc" 0
+check "the other stack's next terminal fills its slot" eq "$(rect_of "$M"):$(tab_of "$M")" "$mslot:$main_tab"
+check "the shown terminal moved to this stack" eq "$(stack_panes "$K")" "$C $mn "
+check "the old stack, down to one, dissolves" eq "$(token "$M" ps_stack):$(title "$M")" ":"
+check "focus stays" eq "$(focused)" "$was"
+
+# A parked terminal of another stack in the same workspace is retagged in place.
+run "$M" new
+m2=$(focused)
+run "$m2" next
+run "$m2" mark toggle
+parked_tab=$(tab_of "$m2")
+run "$C" adopt
+check "a parked terminal of another stack leaves it" eq "$rc:$(stack_panes "$K"):$(tab_of "$m2")" "0:$C $mn $m2 :$parked_tab"
+
+# The shown terminal of a stack in another workspace.
+own_ws=$ws own_main=$main_tab own_c=$C
+l_c_m
+far_tab=$main_tab far_m=$M
+C=$own_c
+run "$far_m" new
+far_shown=$(focused)
+far_term=$(terminal_of "$far_shown")
+far_slot=$(rect_of "$far_shown")
+ws=$own_ws main_tab=$own_main
+run "$far_shown" mark toggle
+run "$C" adopt
+far_new=$(by_terminal "$far_term")
+check "a slot in another workspace hands over too" eq "$rc:$(rect_of "$far_m"):$(tab_of "$far_m")" "0:$far_slot:$far_tab"
+check "the terminal moves in with a new id" eq "${far_new%%:*}:$(tab_of "$far_new"):$(stack_panes "$K")" "$own_ws:$(park_tab):$C $mn $m2 $far_new "
+check "its old stack dissolves there" eq "$(token "$far_m" ps_stack):$(title "$far_m")" ":"
+
+run "$mn" mark toggle
+run "$C" adopt
+check "a pane already in this stack is refused" eq "$rc" 1
+run "$C" mark clear
+run "$C" adopt
+check "adopt without a mark is refused" eq "$rc" 1
+
 echo "# terminal sizes while a client draws the panes"
 # Without a client herdr sizes no terminal, so a herdr client runs in a private tmux.
 # size_of <pane>: the pane's terminal size as its shell sees it.
@@ -504,6 +811,17 @@ if command -v tmux >/dev/null; then
   check "a terminal brought back gets the slot's size" eq "$(size_of "$M")" "$before"
   run "$M" close
   check "the terminal that replaces a closed one gets the slot's size" eq "$(size_of "$n1")" "$before"
+  run "$n1" new
+  n2=$(focused)
+  run "$n2" mark toggle
+  h pane focus --pane "$n2" --direction up >/dev/null
+  run "$C" adopt
+  check "the terminal that takes over a slot after adopt gets the slot's size" eq "$(size_of "$n1")" "$before"
+  X=$(h tab create --workspace "$ws" --no-focus | jq -r .result.root_pane.pane_id)
+  c_size=$(size_of "$C") x_size=$(size_of "$X")
+  run "$C" mark toggle
+  run "$X" mark swap
+  check "a cross-tab swap gives both terminals their new sizes" eq "$(size_of "$C") $(size_of "$X")" "$x_size $c_size"
   # A full-screen program parked in a tab wider than the list's preview.
   cat >"$tmp/center.sh" <<'EOS'
 draw() {

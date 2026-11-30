@@ -117,6 +117,8 @@ type Pane struct {
 
 func (p Pane) stack() string { return p.Tokens["ps_stack"] }
 
+func (p Pane) marked() bool { return p.Tokens[markToken] == "1" }
+
 // order is the pane's place in its stack; a token that is not a number counts as 0.
 func (p Pane) order() int {
 	n, _ := strconv.Atoi(p.Tokens["ps_order"])
@@ -247,12 +249,12 @@ func firstPaneIn(ws, tab string) string {
 	return ""
 }
 
-// tryMove runs `pane move` and returns the tab the pane landed in. A move herdr declines
-// (changed: false) is an error carrying its reason.
-func tryMove(args ...string) (string, error) {
+// movePane runs `pane move` and returns the moved pane, whose id changes when it enters
+// another workspace. A move herdr declines (changed: false) is an error carrying its reason.
+func movePane(args ...string) (Pane, error) {
 	out, err := herdr(append([]string{"pane", "move"}, args...)...)
 	if err != nil {
-		return "", err
+		return Pane{}, err
 	}
 	var r struct {
 		Result struct {
@@ -264,16 +266,22 @@ func tryMove(args ...string) (string, error) {
 		} `json:"result"`
 	}
 	if json.Unmarshal([]byte(out), &r) != nil {
-		return "", errors.New(strings.TrimSpace(out))
+		return Pane{}, errors.New(strings.TrimSpace(out))
 	}
 	m := r.Result.MoveResult
 	if !m.Changed {
 		if m.Reason == "" {
 			m.Reason = "herdr did not move the pane"
 		}
-		return "", errors.New(m.Reason)
+		return Pane{}, errors.New(m.Reason)
 	}
-	return m.Pane.TabID, nil
+	return m.Pane, nil
+}
+
+// tryMove runs `pane move` and returns the tab the pane landed in.
+func tryMove(args ...string) (string, error) {
+	p, err := movePane(args...)
+	return p.TabID, err
 }
 
 func trySwap(a, b string) error {
@@ -317,9 +325,16 @@ func tag(pane, stack string, order int) error {
 	return err
 }
 
-func untag(pane string) {
-	herdr("pane", "report-metadata", pane, "--source", source,
-		"--clear-token", "ps_stack", "--clear-token", "ps_order", "--clear-title")
+// untag takes a pane out of its stack. A marked pane keeps the mark's title.
+func untag(p Pane) {
+	args := []string{"pane", "report-metadata", p.PaneID, "--source", source,
+		"--clear-token", "ps_stack", "--clear-token", "ps_order"}
+	if p.marked() {
+		args = append(args, "--title", markTitle)
+	} else {
+		args = append(args, "--clear-title")
+	}
+	herdr(args...)
 }
 
 func setTitle(pane, title string) {
@@ -374,8 +389,9 @@ func notify(title, body string) {
 	herdr(append(args, "--sound", "none")...)
 }
 
-// fail reports why an action stops and ends the run.
+// fail reports why an action stops and ends the run, back on the view it started from.
 func fail(title, body string) {
+	restoreView()
 	notify(title, body)
 	unlock()
 	os.Exit(1)

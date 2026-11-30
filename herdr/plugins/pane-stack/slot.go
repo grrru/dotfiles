@@ -47,12 +47,17 @@ func (c *ctx) members() []Pane { return stackPanes(c.W, c.Stack) }
 // besideLargest moves a pane into a tab, splitting its largest pane along the long side
 // (a cell is about twice as tall as wide) so panes keep a usable size there.
 func besideLargest(ws, pane, tab, focus string) error {
+	_, err := besideLargestPane(ws, pane, tab, focus)
+	return err
+}
+
+func besideLargestPane(ws, pane, tab, focus string) (Pane, error) {
 	l, err := layoutOf(firstPaneIn(ws, tab))
 	if err != nil {
-		return err
+		return Pane{}, err
 	}
 	if len(l.Panes) == 0 {
-		return fmt.Errorf("tab %s has no panes", tab)
+		return Pane{}, fmt.Errorf("tab %s has no panes", tab)
 	}
 	big := l.Panes[0]
 	for _, p := range l.Panes[1:] {
@@ -64,18 +69,22 @@ func besideLargest(ws, pane, tab, focus string) error {
 	if big.Rect.Width >= 2*big.Rect.Height {
 		dir = "right"
 	}
-	_, err = tryMove(pane, "--tab", tab, "--split", dir, "--target-pane", big.PaneID, focus)
-	return err
+	return movePane(pane, "--tab", tab, "--split", dir, "--target-pane", big.PaneID, focus)
 }
 
 // park sends a pane to the parking tab, opening it when it is gone.
 func park(ws, pane string) error {
+	_, err := parkPane(ws, pane)
+	return err
+}
+
+// parkPane parks a pane, possibly from another workspace, and returns it as moved.
+func parkPane(ws, pane string) (Pane, error) {
 	p := parkTab(ws)
 	if p == "" {
-		_, err := tryMove(pane, "--new-tab", "--workspace", ws, "--label", parkLabel, "--no-focus")
-		return err
+		return movePane(pane, "--new-tab", "--workspace", ws, "--label", parkLabel, "--no-focus")
 	}
-	return besideLargest(ws, pane, p, "--no-focus")
+	return besideLargestPane(ws, pane, p, "--no-focus")
 }
 
 // bring moves a stack member into the current slot and parks the current pane.
@@ -89,13 +98,13 @@ func (c *ctx) bring(t string) {
 }
 
 // retitle numbers the stack's terminals on their borders, or dissolves a stack that is
-// down to one terminal.
+// down to one terminal. A marked terminal's title starts with the mark.
 func retitle(ws, stack string) {
 	ms := stackPanes(ws, stack)
 	n := len(ms)
 	if n <= 1 {
 		if n == 1 {
-			untag(ms[0].PaneID)
+			untag(ms[0])
 		}
 		return
 	}
@@ -113,9 +122,15 @@ func retitle(ws, stack string) {
 				fmt.Fprintf(&b, " %d:%s", j+1, name)
 			}
 		}
-		title := b.String()
-		if utf8.RuneCountInString(title) > titleMax {
+		title, limit := b.String(), titleMax
+		if m.marked() {
+			limit -= utf8.RuneCountInString(markPrefix)
+		}
+		if utf8.RuneCountInString(title) > limit {
 			title = fmt.Sprintf("⧉ %d/%d %s", i+1, n, names[i])
+		}
+		if m.marked() {
+			title = markPrefix + title
 		}
 		setTitle(m.PaneID, title)
 	}

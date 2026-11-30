@@ -10,6 +10,10 @@ resizes.
 A slot is one pane's place in a tab; its stack is the terminals that take turns there.
 "Tab" here always means a herdr tab.
 
+It also holds a tmux-style marked pane: mark a pane, focus another one anywhere in the
+session, then join the marked pane beside it, swap the two, or move the marked pane into
+its stack.
+
 ## Install
 
 ```sh
@@ -27,9 +31,13 @@ script again after pulling changes. The keys are in `herdr/config.toml`.
 | Key | Action |
 | --- | --- |
 | `C-a S` | List this pane's stack in a popup, with the screen of the terminal under the cursor |
-| `C-a M-c` | Add a shell (in the same directory) to this pane's stack and show it |
-| `C-a M-n` / `C-a M-p` | Show the stack's next / previous terminal, wrapping around |
-| `C-a M-x` | Close this terminal and show the stack's next one |
+| `C-a C-c` | Add a shell (in the same directory) to this pane's stack and show it |
+| `C-a C-n` / `C-a C-p` | Show the stack's next / previous terminal, wrapping around |
+| `C-a C-x` | Close this terminal and show the stack's next one |
+| `C-a C-m` | Move the marked pane into this pane's stack, parked |
+| `C-a m` | Mark this pane, or unmark it. Marking another pane moves the mark there |
+| `C-a C-h` / `C-a C-j` / `C-a C-k` / `C-a C-l` | Join the marked pane left of / below / above / right of this pane |
+| `C-a C-s` | Swap the marked pane and this pane |
 
 In the list:
 
@@ -45,6 +53,10 @@ The border of every terminal in a stack lists the stack, the shown one in bracke
 `⧉ 1:zsh [2:vim] 3:claude`. A list that does not fit herdr's 80-character title becomes
 `⧉ 2/5 vim`. Names are the agent herdr detects or the foreground process, as of the
 last switch; the list popup shows them as they are now.
+
+The marked pane's border reads `◆ marked`, or `◆ ` ahead of its stack list. Herdr draws
+no border around a lone pane, so marking also shows a notification. A join, swap or move
+into a stack clears the mark; one that fails leaves it in place.
 
 ## How it works
 
@@ -63,6 +75,12 @@ workspace share that tab, so the more there are, the smaller each one is there.
 `new` on a pane parks that pane as the stack's first terminal. After `new` on both panes
 of a two-pane tab, the parking tab holds both original terminals side by side and looks
 like the old tab, while the visible tab shows the two new shells.
+
+`adopt` (`C-a C-m`) parks the marked pane in this pane's parking tab and puts it last in
+the stack, starting a stack when the pane has none. Focus stays on this pane. A marked pane
+shown in another stack's slot first hands the slot to that stack's next terminal, the way
+a switch does; one parked for another stack leaves that stack where it waits. A stack left
+with one terminal dissolves.
 
 When the shown terminal ends some other way (`exit`, `C-a x`), herdr has already given
 its space to the panes beside it, so the plugin's event hook cuts the slot back in
@@ -87,6 +105,21 @@ pane it was opened from. The popup runs the same actions as the keys on that pan
 (`goto` and `drop` take the terminal to act on) and closes after a switch or a new
 terminal.
 
+A join takes a stack's terminal out of its stack: mark it, show another terminal of
+the stack with `C-a C-n`, and `C-a C-j` puts it below. One shown in its slot first hands
+the slot to the stack's next terminal. A swap trades stack membership along with the
+places, so the pane that ends up in a stack's slot or parking tab belongs to that stack.
+
+The mark is a `mark` token on the pane, so it follows the pane and goes when the pane
+closes. Join and swap work across tabs and workspaces, and a pane that enters another
+workspace gets a new id. A join within one tab first moves the pane to a tab of its own,
+since herdr refuses a move within a tab. A swap across tabs keeps both tabs' split shapes
+and ratios: the pane whose tab is cheaper to rebuild moves first, a lone pane is held in
+place by a temporary pane, and a failed second move is rolled back. The view returns to
+the tab it started on. `pane-stack mark clear` also drops the tokens an interrupted swap
+leaves behind. The mark, join and swap come from
+[herdr-mark](https://github.com/y4le/herdr-mark) (MIT, `LICENSE.herdr-mark`).
+
 ## Limits
 
 - The keys refuse a pane without a stack and a zoomed tab. On a pane in the parking tab
@@ -98,6 +131,9 @@ terminal.
 - Closing the tab or workspace that holds a slot does not reopen its parked terminals:
   they stay in the parking tab, or close with the workspace.
 - Digits in the list pick terminals, so they cannot be typed into its search.
+- `C-a C-m` reaches herdr only from a terminal that reports `ctrl+m` apart from Enter
+  through the kitty keyboard protocol, as Ghostty does. A terminal that sends Enter for it
+  never triggers the binding.
 
 ## Tests
 
