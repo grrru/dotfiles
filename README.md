@@ -23,7 +23,7 @@ the target user's home directory.
 
 ## Installation
 
-Needs macOS with Homebrew, or x86_64/arm64 Linux with `dnf` or `apt-get`. The full
+Needs macOS with Homebrew, or x86_64/arm64 Linux with `dnf`. The full
 requirements, installer targets, and where each tool comes from are in
 [docs/install.md](docs/install.md).
 

@@ -36,6 +36,7 @@ Targets:
   bash     Install the bash-to-zsh bridge only
   zsh      Install oh-my-zsh + Powerlevel10k setup only
   config   Link application configs only
+  macos    Install macOS LaunchAgents only (no-op elsewhere)
   help     Show this help
 EOF
 }
@@ -130,8 +131,6 @@ ensure_gruvim_source() {
 NVIM_MIN_VERSION="${NVIM_MIN_VERSION:-0.12.0}"
 TREE_SITTER_MIN_VERSION="${TREE_SITTER_MIN_VERSION:-0.26.1}"
 FZF_MIN_VERSION="${FZF_MIN_VERSION:-0.48.0}"
-# Published in GitHub CLI's official Linux installation guide.
-GH_APT_KEYRING_SHA256="${GH_APT_KEYRING_SHA256:-6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b}"
 
 version_at_least() {
   local current="${1#v}"
@@ -170,18 +169,13 @@ detect_package_manager() {
       return
     fi
 
-    if command_exists apt-get; then
-      PACKAGE_MANAGER="apt"
-      return
-    fi
-
     if command_exists brew; then
       PACKAGE_MANAGER="brew"
       return
     fi
   fi
 
-  echo "No supported package manager found (Homebrew, dnf, or apt-get)." >&2
+  echo "No supported package manager found (Homebrew or dnf)." >&2
   return 1
 }
 
@@ -212,12 +206,10 @@ upgrade_brew_formula() {
 install_managed_package() {
   local brew_package="$1"
   local dnf_package="$2"
-  local apt_package="$3"
 
   case "$PACKAGE_MANAGER" in
   brew) install_brew_formula "$brew_package" ;;
   dnf) sudo dnf install -y "$dnf_package" ;;
-  apt) sudo apt-get install -y "$apt_package" ;;
   esac
 }
 
@@ -235,12 +227,6 @@ install_core_dependencies() {
     sudo dnf install -y \
       ca-certificates curl git zsh ripgrep make tar gzip unzip jq ImageMagick \
       python3 python3-pip
-    ;;
-  apt)
-    sudo apt-get update
-    sudo apt-get install -y \
-      ca-certificates curl git zsh ripgrep make tar gzip unzip jq imagemagick \
-      python3 python3-pip python3-venv
     ;;
   esac
 }
@@ -304,37 +290,15 @@ version_ok() {
 }
 
 fd_available() {
-  command_exists fd && fd --version 2>/dev/null | grep -Eq '^fd(find)? '
+  command_exists fd && fd --version 2>/dev/null | grep -q '^fd '
 }
 
 install_fd() {
-  local fd_link
-  local fdfind_path
-
   if fd_available; then
     return
   fi
 
-  install_managed_package fd fd-find fd-find
-
-  if fd_available; then
-    return
-  fi
-
-  if ! command_exists fdfind; then
-    echo "fd-find was installed, but neither fd nor fdfind is available." >&2
-    return 1
-  fi
-
-  fd_link="$HOME/.local/bin/fd"
-  fdfind_path="$(command -v fdfind)"
-
-  if [ -e "$fd_link" ] && [ ! -L "$fd_link" ]; then
-    echo "Cannot create $fd_link because a non-symlink file already exists." >&2
-    return 1
-  fi
-
-  ln -sfn "$fdfind_path" "$fd_link"
+  install_managed_package fd fd-find
 }
 
 github_release_json() {
@@ -531,8 +495,8 @@ install_fzf() {
   brew)
     upgrade_brew_formula fzf
     ;;
-  dnf | apt)
-    install_managed_package fzf fzf fzf
+  dnf)
+    install_managed_package fzf fzf
     if ! version_ok fzf_version "$FZF_MIN_VERSION"; then
       install_release_binary junegunn/fzf 'fzf-{version}-linux_{arch}.tar.gz' fzf amd64 arm64
     fi
@@ -629,42 +593,6 @@ install_tree_sitter() {
   hash -r
 }
 
-gh_apt_source_line() {
-  local architecture="$1"
-
-  printf '%s\n' \
-    "deb [arch=$architecture signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"
-}
-
-configure_gh_apt_repository() (
-  local tmpdir
-  local keyring
-  local architecture
-
-  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-gh.XXXXXX")"
-  keyring="$tmpdir/githubcli-archive-keyring.gpg"
-  trap 'rm -rf "$tmpdir"' EXIT
-
-  download_file \
-    https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-    "$keyring"
-  verify_sha256 "$keyring" "$GH_APT_KEYRING_SHA256"
-
-  sudo install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d
-  sudo install -m 644 "$keyring" /etc/apt/keyrings/githubcli-archive-keyring.gpg
-  architecture="$(dpkg --print-architecture)"
-  gh_apt_source_line "$architecture" |
-    sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
-)
-
-install_gh_apt() {
-  if [ "${GH_PACKAGE_SOURCE_READY:-0}" != 1 ]; then
-    configure_gh_apt_repository
-  fi
-  sudo apt-get update
-  sudo apt-get install -y gh
-}
-
 configure_gh_dnf_repository() (
   local tmpdir
   local repo_file
@@ -688,22 +616,6 @@ install_gh_dnf() {
 
 prepare_gh_package_source() {
   case "$PACKAGE_MANAGER" in
-  apt)
-    if command_exists curl || command_exists wget; then
-      configure_gh_apt_repository
-      GH_PACKAGE_SOURCE_READY=1
-    elif [ -e /etc/apt/sources.list.d/github-cli.list ]; then
-      if [ ! -e /etc/apt/keyrings/githubcli-archive-keyring.gpg ]; then
-        echo "Cannot repair github-cli.list before apt-get update without curl, wget, or an existing keyring." >&2
-        return 1
-      fi
-
-      sudo chmod 644 /etc/apt/keyrings/githubcli-archive-keyring.gpg
-      gh_apt_source_line "$(dpkg --print-architecture)" |
-        sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
-      GH_PACKAGE_SOURCE_READY=1
-    fi
-    ;;
   dnf)
     if command_exists curl || command_exists wget; then
       configure_gh_dnf_repository
@@ -721,7 +633,6 @@ install_gh() {
   case "$PACKAGE_MANAGER" in
   brew) install_brew_formula gh ;;
   dnf) install_gh_dnf ;;
-  apt) install_gh_apt ;;
   esac
 
   hash -r
@@ -802,7 +713,7 @@ install_dependencies() {
   move_path_entry "$HOME/.local/share/nvim/mason/bin" end
   run_dependency_step "GitHub CLI package source preflight" prepare_gh_package_source
   run_dependency_step "Base packages ($PACKAGE_MANAGER)" install_core_dependencies
-  run_dependency_step "fd ($PACKAGE_MANAGER, with Debian command alias)" install_fd
+  run_dependency_step "fd ($PACKAGE_MANAGER)" install_fd
   run_dependency_step "fzf ($PACKAGE_MANAGER, upstream fallback when too old)" install_fzf
   run_dependency_step "Neovim (Homebrew or verified upstream release)" install_neovim
   run_dependency_step "Tree-sitter CLI (Homebrew or verified upstream release)" install_tree_sitter
@@ -1058,7 +969,6 @@ install_configs() {
   fi
 
   link_claude_keybindings
-  install_macos_keymap
   setup_theme_config
 }
 
@@ -1108,6 +1018,9 @@ main() {
     ;;
   config)
     install_configs
+    ;;
+  macos)
+    install_macos_keymap
     ;;
   help | -h | --help)
     usage
