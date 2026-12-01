@@ -7,11 +7,14 @@ return {
     "basedpyright",
     "docker-compose-language-service",
     "dockerfile-language-server",
+    "gh-actions-language-server",
     "gopls",
+    "jinja-lsp",
     "json-lsp",
     "lua-language-server",
     "marksman",
     "ruff",
+    "taplo",
     "vtsls",
     "yaml-language-server",
     "kotlin-lsp",
@@ -26,6 +29,7 @@ return {
     "stylua",
 
     -- Linters / tools
+    "ansible-lint",
     "shellcheck",
   },
 }

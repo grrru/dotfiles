@@ -25,12 +25,13 @@ Run `:GruvimMasonInstall` after the first start and after changing the managed l
 `lua/config/mason.lua`.
 
 - LSP servers: `ansible-language-server`, `bash-language-server`, `basedpyright`,
-  `docker-compose-language-service`, `dockerfile-language-server`, `gopls`, `json-lsp`,
-  `lua-language-server`, `marksman`, `ruff`, `vtsls`, `yaml-language-server`,
-  `kotlin-lsp`, `gradle-language-server`, and `terraform-ls`
+  `docker-compose-language-service`, `dockerfile-language-server`,
+  `gh-actions-language-server`, `gopls`, `jinja-lsp`, `json-lsp`, `lua-language-server`,
+  `marksman`, `ruff`, `taplo`, `vtsls`, `yaml-language-server`, `kotlin-lsp`,
+  `gradle-language-server`, and `terraform-ls`
 - Formatters: `biome`, `gdscript-formatter`, `goimports`, `shfmt`, `stylua`, and Ruff's
   formatter
-- Supporting tool: `shellcheck`
+- Supporting tools: `ansible-lint` and `shellcheck`
 - External servers: `clangd` must be available on `PATH`; GDScript connects to Godot at
   `127.0.0.1:6005`
 
