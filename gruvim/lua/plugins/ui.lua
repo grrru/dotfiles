@@ -69,7 +69,7 @@ return {
       },
       groups = {
         all = {
-          FlashLabel = { bg = "bg0", fg = "palette.cyan", style = "bold" },
+          FlashLabel = { bg = "bg0", fg = "palette.orange.bright", style = "bold" },
           -- nightfox leaves the word-diff groups undefined, so gitsigns falls
           -- back to TermCursor (`reverse`), which turns each token's syntax
           -- color into its background. "Change" is the new side of a replaced
