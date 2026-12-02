@@ -108,6 +108,18 @@ if ! herdr plugin link "$dir" >/dev/null; then
 fi
 echo "$OK 링크 · $(show "$dir")"
 
+bin_dir="$HOME/.local/bin"
+mkdir -p "$bin_dir"
+if ln -sfn "$dir/issue-tree" "$bin_dir/issue-tree"; then
+  echo "$OK 명령 · $(show "$bin_dir/issue-tree")"
+else
+  echo "$WARN 명령 링크 실패 · $(show "$bin_dir/issue-tree")"
+fi
+case ":$PATH:" in
+*":$bin_dir:"*) ;;
+*) echo "$WARN $(show "$bin_dir") 이 PATH 에 없음" ;;
+esac
+
 fzf_ver="$(fzf --version 2>/dev/null | awk 'NR == 1 { print $1 }')" || fzf_ver=""
 if [ -z "$fzf_ver" ]; then
   echo "$WARN fzf 없음 · 0.58 이상 필요"

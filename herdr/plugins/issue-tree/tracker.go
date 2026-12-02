@@ -69,7 +69,7 @@ func issueRepoInput(q, num string) (issueRepo, problem string) {
 		n, _ := parseIssueRef(q)
 		r := parseIssueRepo(q)
 		if r == "" {
-			return "", "저장소 인식 실패 · <host>/<owner>/<repo>/issues/<번호> 꼴 아님"
+			return "", "저장소 인식 실패 · <host>/<owner>/<repo>/issues/<번호> 꼴로"
 		}
 		if n != num {
 			return "", "번호 다름 · #" + n + " (이 tree 는 #" + num + ")"

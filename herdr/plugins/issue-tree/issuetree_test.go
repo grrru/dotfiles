@@ -283,7 +283,7 @@ func TestIssueRepoKept(t *testing.T) {
 	}
 
 	// 번호로 만든 tree 에는 ISSUE_REPO 줄이 없다.
-	if rc := cmdSetupCLI([]string{"41", "--repo", "kept", "--no-open"}); rc != 0 {
+	if rc := runCLI("setup", []string{"41", "--repo", "kept", "--no-open"}); rc != 0 {
 		t.Fatalf("setup 41 rc=%d", rc)
 	}
 	dir2 := filepath.Join(worktreeDir, "41")
@@ -296,7 +296,7 @@ func TestIssueRepoKept(t *testing.T) {
 		{"https://example.com/o/r/issues/41", "--no-open"},
 		{"https://example.com/o/r/issues/41", "--repo", "kept2", "--no-open"},
 	} {
-		if rc := cmdSetupCLI(args); rc == 0 {
+		if rc := runCLI("setup", args); rc == 0 {
 			t.Errorf("%v: 저장소 없는 tree 를 링크 이슈로 씀", args)
 		}
 	}
@@ -305,18 +305,18 @@ func TestIssueRepoKept(t *testing.T) {
 	}
 	// 저장소를 지정하면 그 링크로만 찾고, 번호만으로는 찾지 않는다.
 	setIssueRepo(dir2, "example.com/o/r")
-	if rc := cmdSetupCLI([]string{"41", "--repo", "kept2", "--no-open"}); rc == 0 || exists(filepath.Join(dir2, "kept2_41")) {
+	if rc := runCLI("setup", []string{"41", "--repo", "kept2", "--no-open"}); rc == 0 || exists(filepath.Join(dir2, "kept2_41")) {
 		t.Error("번호만으로 저장소 있는 tree 에 더함")
 	}
-	if rc := cmdSetupCLI([]string{"https://EXAMPLE.com/o/r/issues/41", "--repo", "kept2", "--no-open"}); rc != 0 || len(repoRows(dir2)) != 2 {
+	if rc := runCLI("setup", []string{"https://EXAMPLE.com/o/r/issues/41", "--repo", "kept2", "--no-open"}); rc != 0 || len(repoRows(dir2)) != 2 {
 		t.Errorf("같은 저장소 링크 rc=%d tracker=%q", rc, trackerLines(dir2))
 	}
-	if rc := cmdSetupCLI([]string{"https://example.com/x/y/issues/41", "--no-open"}); rc == 0 {
+	if rc := runCLI("setup", []string{"https://example.com/x/y/issues/41", "--no-open"}); rc == 0 {
 		t.Error("다른 저장소 링크로 엶")
 	}
 
 	// 링크와 --repo 로 새로 만들 때도 남는다.
-	if rc := cmdSetupCLI([]string{"https://github.com/o/r/pull/42/files", "--tag", "cli", "--repo", "kept", "--no-open"}); rc != 0 {
+	if rc := runCLI("setup", []string{"https://github.com/o/r/pull/42/files", "--tag", "cli", "--repo", "kept", "--no-open"}); rc != 0 {
 		t.Fatalf("setup 42 rc=%d", rc)
 	}
 	if got := trackerGet(filepath.Join(worktreeDir, "42-cli"), "ISSUE_REPO"); got != "github.com/o/r" {
@@ -516,14 +516,14 @@ func TestSessionCwd(t *testing.T) {
 
 func TestSetupSessionFlag(t *testing.T) {
 	newRepo(t, "alpha-flag")
-	if code := cmdSetupCLI([]string{"61", "--tag", "flag", "--repo", "alpha-flag", "--session", "nope:x", "--no-open"}); code != 2 {
+	if code := runCLI("setup", []string{"61", "--tag", "flag", "--repo", "alpha-flag", "--session", "nope:x", "--no-open"}); code != 2 {
 		t.Errorf("잘못된 --session = %d", code)
 	}
 	dir := filepath.Join(worktreeDir, "61-flag")
 	if exists(dir) {
 		t.Error("잘못된 --session 이면 tree 를 만들지 않는다")
 	}
-	if code := cmdSetupCLI([]string{"61", "--tag", "flag", "--repo", "alpha-flag", "--session", "worktree", "--no-open"}); code != 0 {
+	if code := runCLI("setup", []string{"61", "--tag", "flag", "--repo", "alpha-flag", "--session", "worktree", "--no-open"}); code != 0 {
 		t.Fatalf("setup = %d", code)
 	}
 	if got := trackerGet(dir, "SESSION_CWD"); got != repoRows(dir)[0].Worktree {

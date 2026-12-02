@@ -1,7 +1,7 @@
 # 설치: ./install.sh (빌드 후 링크) · 빌드만: ./install.sh --build
 id = "dotfiles.issue-tree"
 name = "Issue Tree"
-version = "0.3.0"
+version = "0.4.0"
 min_herdr_version = "0.9.5"
 description = "이슈 tree(이슈 폴더 + 레포별 worktree)를 popup 에서 고르고, 만들고, 정리한다"
 platforms = ["linux", "macos"]

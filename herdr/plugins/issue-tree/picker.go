@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -16,55 +14,26 @@ import (
 //	● #123  login       2일 전
 //	  api ✎4   web ✎6
 //
-// 레포 마지막 커밋과 tracker 수정 시각 중 늦은 쪽(최근 작업)이 앞에 온다.
+// 순서는 list 와 같은 최근 작업순이다.
 func treeItems() string {
-	type card struct {
-		dir, num, tag, repos string
-		latest               int64
-		idx                  int
+	trees := listTrees()
+	numw, tagw := 0, 1
+	for _, t := range trees {
+		numw = max(numw, len(t.Num))
+		tagw = max(tagw, len(t.Tag))
 	}
-	var cards []card
-	numw, tagw := 0, 0
-	for i, dir := range treeDirs() {
-		var latest int64
-		if fi, err := os.Stat(filepath.Join(dir, trackerName)); err == nil {
-			latest = fi.ModTime().Unix()
-		}
-		repos := ""
-		for _, r := range repoRows(dir) {
-			st, ok := repoInfo(r.Worktree)
-			if !ok {
-				repos += "   " + base(r.Repo) + " " + RED + "없음" + RESET
-				continue
-			}
-			if st.Last > latest {
-				latest = st.Last
-			}
-			repos += "   " + base(r.Repo) + " " + badges(st.Dirty, st.Ahead)
-		}
-		c := card{dir, treeNum(dir), treeTag(dir), strings.TrimPrefix(repos, " "), latest, i}
-		cards = append(cards, c)
-		numw = max(numw, len(c.num))
-		tagw = max(tagw, len(c.tag), 1)
-	}
-	sort.SliceStable(cards, func(a, b int) bool {
-		if cards[a].latest != cards[b].latest {
-			return cards[a].latest > cards[b].latest
-		}
-		return strconv.Itoa(cards[a].idx) > strconv.Itoa(cards[b].idx)
-	})
 	var b strings.Builder
-	for _, c := range cards {
+	for _, t := range trees {
 		dot := MUTED + "○" + RESET
-		if _, _, ok := workspaceFor(c.dir); ok {
+		if t.Workspace != nil {
 			dot = GREEN + "●" + RESET
 		}
-		tag := c.tag
+		tag := t.Tag
 		if tag == "" {
 			tag = "—"
 		}
-		fmt.Fprintf(&b, "%s\t%s %s%s%s  %s%s%s  %s%s%s\n%s\x00", c.dir, dot,
-			BLUE, pad("#"+c.num, numw+1), RESET, BOLD, pad(tag, tagw), RESET, MUTED, ago(c.latest), RESET, c.repos)
+		fmt.Fprintf(&b, "%s\t%s %s%s%s  %s%s%s  %s%s%s\n%s\x00", t.Dir, dot,
+			BLUE, pad("#"+t.Num, numw+1), RESET, BOLD, pad(tag, tagw), RESET, MUTED, ago(t.Latest), RESET, repoBadges(t))
 	}
 	return b.String()
 }
@@ -152,7 +121,7 @@ func cmdPicker() int {
 			"--gap", "--no-sort",
 			"--input-label= ↵ 열기 · ^O 새 tree · ^R 레포 추가 · ^E 이슈 · ^S 세션 · ^X 정리 ", "--input-label-pos=-2",
 			"--list-label=" + label, "--list-label-pos=2",
-			"--preview=ISSUE_TREE_COLOR=1 " + selfCmd + " preview {1}",
+			"--preview=ISSUE_TREE_COLOR=1 " + selfCmd + " show {1}",
 			"--preview-window=right,55%,<60(down,50%)", "--preview-label= 상세 ", "--preview-label-pos=2",
 		}
 		out, rc := fz(treeItems(), flashEnv, append(args, flashArgs...)...)
@@ -213,7 +182,7 @@ func editIssue(dir string) string {
 	cur := trackerGet(dir, "ISSUE_REPO")
 	query, problem := cur, ""
 	for {
-		header := "이슈 링크나 <host>/<owner>/<repo> · 빈 값은 지우기"
+		header := "이슈 링크나 <host>/<owner>/<repo> · 비우면 지움"
 		if problem != "" {
 			header = RED + "✗ " + problem + RESET
 		}
@@ -268,9 +237,9 @@ func cmdIssuePreview(dir, q string) int {
 	}
 	fmt.Println()
 	if repo == "" && why == "" {
-		fmt.Printf("%s번호만 넣은 이슈와 같은 tree%s\n", MUTED, RESET)
+		fmt.Printf("%s번호로만 찾음%s\n", MUTED, RESET)
 	} else if why == "" {
-		fmt.Printf("%s이 저장소의 #%s 링크로 찾는 tree%s\n", MUTED, num, RESET)
+		fmt.Printf("%s이 저장소의 #%s 링크로 찾음%s\n", MUTED, num, RESET)
 	}
 	return 0
 }
@@ -297,9 +266,9 @@ func otherEntries(dir string, tracked map[string]bool) []string {
 	return append(plain, dot...)
 }
 
-// cmdPreview 는 목록의 상세다. 무엇을 여는지(번호·태그·워크스페이스·브랜치) → 레포별 상태 한 줄 →
+// printShow 는 show 와 목록 상세다. 무엇을 여는지(번호·태그·워크스페이스·브랜치) → 레포별 상태 한 줄 →
 // 마지막 커밋 → 바뀐 파일 → 이슈 폴더의 다른 항목 → 경로 순으로, 위에 둘수록 고를 때 먼저 보는 정보다.
-func cmdPreview(dir string) int {
+func printShow(dir string) {
 	tag := treeTag(dir)
 	branch := trackerGet(dir, "BRANCH")
 	tagText := tag
@@ -360,5 +329,4 @@ func cmdPreview(dir string) int {
 	}
 	fmt.Println()
 	fmt.Printf("%s%s%s\n", MUTED, tilde(dir), RESET)
-	return 0
 }

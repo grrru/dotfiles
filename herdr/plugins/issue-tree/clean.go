@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 type cleanRow struct {
@@ -68,9 +72,14 @@ type cleanPlan struct {
 	files, links, agents        []string
 	sessions                    []bgSession
 	repos                       []string
-	ws, wsLabel                 string
-	wsClose                     bool
 	dirty, lostKeep, lostDelete int
+
+	// 워크스페이스. wsHow 는 찾은 방법(tag | cwd), outPane·outCwd 는 닫지 않게 한 이슈 폴더 밖 패널,
+	// callerIn 은 $HERDR_PANE_ID 패널이 그 워크스페이스에 있는지다.
+	ws, wsLabel, wsHow string
+	wsClose            bool
+	outPane, outCwd    string
+	callerIn           bool
 }
 
 // cleanScan 은 정리 계획을 만든다. 정리해도 되는 tree 가 아니면 오류 문구를 돌려준다.
@@ -80,7 +89,7 @@ func cleanScan(dir string) (*cleanPlan, string) {
 	parent, err1 := filepath.EvalSymlinks(filepath.Dir(dir))
 	wt, err2 := filepath.EvalSymlinks(worktreeDir)
 	if !hasTracker(dir) || err1 != nil || err2 != nil || parent != wt {
-		return nil, fmt.Sprintf("정리 불가 · $WORKTREE 바로 아래 이슈 tree 아님 (%s)", tilde(dir))
+		return nil, fmt.Sprintf("정리 불가 · $WORKTREE 아래 tree 아님 (%s)", tilde(dir))
 	}
 	cs.branch = trackerGet(dir, "BRANCH")
 	if cs.branch == "" {
@@ -148,7 +157,7 @@ func cleanScan(dir string) (*cleanPlan, string) {
 	// 워크스페이스: 토큰이 붙은 워크스페이스는 그 tree 의 것이라 닫는다. 경로로 추정한 워크스페이스는
 	// 패널이 모두 이슈 폴더나 tracker 레포 main 체크아웃 안에 있을 때만 닫는다.
 	if ws, how, ok := workspaceFor(dir); ok {
-		cs.ws, cs.wsLabel, cs.wsClose = ws, workspaceLabel(ws), true
+		cs.ws, cs.wsLabel, cs.wsHow, cs.wsClose = ws, workspaceLabel(ws), how, true
 		for _, p := range wsState.panes {
 			if p.WorkspaceID != ws {
 				continue
@@ -160,16 +169,37 @@ func cleanScan(dir string) (*cleanPlan, string) {
 						okPane = true
 					}
 				}
-				if !okPane {
-					cs.wsClose = false
+				if !okPane && cs.wsClose {
+					cs.wsClose, cs.outPane, cs.outCwd = false, p.PaneID, p.Cwd
 				}
 			}
 			if p.Agent != "" {
 				cs.agents = append(cs.agents, p.Agent)
 			}
 		}
+		if self := os.Getenv("HERDR_PANE_ID"); self != "" {
+			if real := paneID(self); real != "" && wsOf(real) == ws {
+				cs.callerIn = true
+			}
+		}
 	}
 	return cs, ""
+}
+
+// wsDecision 은 워크스페이스를 닫는지와 그 까닭이다. keep 은 --keep-workspace 다.
+func (cs *cleanPlan) wsDecision(keep bool) (bool, string) {
+	switch {
+	case cs.ws == "":
+		return false, "워크스페이스 없음"
+	case !cs.wsClose:
+		return false, fmt.Sprintf("밖의 패널 %s (%s)", cs.outPane, tilde(cs.outCwd))
+	case keep:
+		return false, "--keep-workspace"
+	case cs.wsHow == "tag":
+		return true, "토큰"
+	default:
+		return true, "경로 기준 · 밖의 패널 없음"
+	}
 }
 
 // warnings 는 되돌릴 수 없이 사라지는 것들이다. 비어 있으면 확인 입력 없이 지운다.
@@ -204,63 +234,72 @@ func (cs *cleanPlan) warnings(mode string) []string {
 	return warn
 }
 
-// cmdCleanPlan 은 정리 계획 미리보기다 (mode: cancel | keep | delete).
-func cmdCleanPlan(dir, mode string) int {
-	if mode == "" {
-		mode = "keep"
-	}
-	cs, errText := cleanScan(dir)
-	if cs == nil {
-		fmt.Printf("%s %s\n", FAIL, errText)
-		return 0
-	}
-	if mode == "cancel" {
-		fmt.Printf("%s변경 없이 목록으로%s\n", MUTED, RESET)
-		fmt.Println()
-	}
-	fmt.Printf("%s삭제 대상%s  %s%s/%s\n", MUTED, RESET, BOLD, tilde(dir), RESET)
+// needsConfirm 은 y 입력이 필요한지다. 원격 브랜치 삭제는 되돌리기 어려워서 언제나 묻고, 원격 브랜치를
+// 남기면 잃는 것이 있을 때만 묻는다.
+func (cs *cleanPlan) needsConfirm(mode string) bool {
+	return mode == "delete" || len(cs.warnings(mode)) > 0
+}
 
-	w := 0
+// confirmLines 는 확인 화면의 "복구 불가" 목록과 원격 브랜치 줄이다.
+func (cs *cleanPlan) confirmLines(mode string) []string {
+	var out []string
+	if warn := cs.warnings(mode); len(warn) > 0 {
+		out = append(out, YELLOW+"⚠ 복구 불가"+RESET)
+		for _, w := range warn {
+			out = append(out, "  "+w)
+		}
+	}
+	if mode == "delete" {
+		out = append(out, "원격 브랜치 삭제 · origin/"+cs.branch)
+	}
+	return out
+}
+
+// printCleanPlan 은 정리 계획이다 (mode: keep | delete).
+func printCleanPlan(w io.Writer, cs *cleanPlan, mode string, keepWS bool) {
+	fmt.Fprintf(w, "%s삭제 대상%s  %s%s/%s\n", MUTED, RESET, BOLD, tilde(cs.dir), RESET)
+
+	width := 0
 	for _, r := range cs.rows {
-		w = max(w, len(base(r.repo)))
+		width = max(width, len(base(r.repo)))
 	}
 	for _, e := range cs.extras {
-		w = max(w, len(base(e.sub)))
+		width = max(width, len(base(e.sub)))
 	}
 
-	fmt.Println()
-	fmt.Printf("%sworktree%s\n", MUTED, RESET)
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "%sworktree%s\n", MUTED, RESET)
 	for _, r := range cs.rows {
 		if !r.exists {
-			fmt.Printf("  %s %s  %sworktree 없음 · tracker 항목만 삭제%s\n", SKIP, pad(base(r.repo), w), MUTED, RESET)
+			fmt.Fprintf(w, "  %s %s  %sworktree 없음 · 기록만 삭제%s\n", SKIP, pad(base(r.repo), width), MUTED, RESET)
 			continue
 		}
 		if r.dirty > 0 {
-			fmt.Printf("  %s %s  %s✎%d 커밋 안 한 변경%s", FAIL, pad(base(r.repo), w), YELLOW, r.dirty, RESET)
+			fmt.Fprintf(w, "  %s %s  %s✎%d 커밋 안 한 변경%s", FAIL, pad(base(r.repo), width), YELLOW, r.dirty, RESET)
 		} else {
-			fmt.Printf("  %s %s  %s%s%s", FAIL, pad(base(r.repo), w), MUTED, base(r.wt), RESET)
+			fmt.Fprintf(w, "  %s %s  %s%s%s", FAIL, pad(base(r.repo), width), MUTED, base(r.wt), RESET)
 		}
 		if r.ignored > 0 {
-			fmt.Printf("  %s· gitignore 항목 %d개 포함%s", MUTED, r.ignored, RESET)
+			fmt.Fprintf(w, "  %s· gitignore %d개 포함%s", MUTED, r.ignored, RESET)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 	for _, e := range cs.extras {
-		line := fmt.Sprintf("  %s %s  %stracker 밖 checkout · %s%s", FAIL, pad(base(e.sub), w), MUTED, base(e.repo), RESET)
+		line := fmt.Sprintf("  %s %s  %stracker 밖 checkout · %s%s", FAIL, pad(base(e.sub), width), MUTED, base(e.repo), RESET)
 		if e.dirty > 0 {
 			line += fmt.Sprintf("  %s✎%d 커밋 안 한 변경%s", YELLOW, e.dirty, RESET)
 		}
 		if e.lost > 0 {
 			line += fmt.Sprintf("  %s다른 곳에 없는 커밋 %d개%s", YELLOW, e.lost, RESET)
 		}
-		fmt.Println(line)
+		fmt.Fprintln(w, line)
 	}
 
-	fmt.Println()
-	fmt.Printf("%s브랜치%s %s\n", MUTED, RESET, cs.branch)
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "%s브랜치%s %s\n", MUTED, RESET, cs.branch)
 	for _, r := range cs.rows {
 		if r.onMain {
-			fmt.Printf("  %s %s  %s유지 · main 체크아웃이 이 브랜치%s\n", SKIP, pad(base(r.repo), w), YELLOW, RESET)
+			fmt.Fprintf(w, "  %s %s  %s유지 · main 체크아웃 중%s\n", SKIP, pad(base(r.repo), width), YELLOW, RESET)
 			continue
 		}
 		lost := r.lostKeep
@@ -268,60 +307,60 @@ func cmdCleanPlan(dir, mode string) int {
 		if mode == "delete" {
 			lost, remote = r.lostDelete, " · 원격"
 		}
-		fmt.Printf("  %s %s  로컬%s", FAIL, pad(base(r.repo), w), remote)
+		fmt.Fprintf(w, "  %s %s  로컬%s", FAIL, pad(base(r.repo), width), remote)
 		if lost > 0 {
-			fmt.Printf("  %s다른 곳에 없는 커밋 %d개%s", YELLOW, lost, RESET)
+			fmt.Fprintf(w, "  %s다른 곳에 없는 커밋 %d개%s", YELLOW, lost, RESET)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 
 	if len(cs.files)+len(cs.links) > 0 {
-		fmt.Println()
-		fmt.Printf("%s이슈 폴더 다른 항목%s\n", MUTED, RESET)
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "%s이슈 폴더 다른 항목%s\n", MUTED, RESET)
 		if len(cs.files) > 0 {
-			fmt.Printf("  %s %s%s%s\n", FAIL, YELLOW, strings.Join(cs.files, " · "), RESET)
+			fmt.Fprintf(w, "  %s %s%s%s\n", FAIL, YELLOW, strings.Join(cs.files, " · "), RESET)
 		}
 		if len(cs.links) > 0 {
-			fmt.Printf("  %s %s링크 %s%s\n", FAIL, MUTED, strings.Join(cs.links, " · "), RESET)
+			fmt.Fprintf(w, "  %s %s링크 %s%s\n", FAIL, MUTED, strings.Join(cs.links, " · "), RESET)
 		}
 	}
 
-	fmt.Println()
-	fmt.Printf("%s워크스페이스%s\n", MUTED, RESET)
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "%s워크스페이스%s\n", MUTED, RESET)
 	label := cs.wsLabel
 	if label == "" {
 		label = cs.ws
 	}
+	closeWS, reason := cs.wsDecision(keepWS)
 	switch {
 	case cs.ws == "":
-		fmt.Printf("  %s %s워크스페이스 없음%s\n", SKIP, MUTED, RESET)
-	case cs.wsClose:
-		agents := ""
+		fmt.Fprintf(w, "  %s %s워크스페이스 없음%s\n", SKIP, MUTED, RESET)
+	case closeWS:
+		fmt.Fprintf(w, "  %s %s 닫기  %s%s%s\n", FAIL, label, MUTED, reason, RESET)
 		if len(cs.agents) > 0 {
-			agents = fmt.Sprintf(" %s· %s 종료%s", YELLOW, strings.Join(cs.agents, " "), RESET)
+			fmt.Fprintf(w, "    %s%s 종료%s\n", YELLOW, strings.Join(cs.agents, " "), RESET)
 		}
-		fmt.Printf("  %s %s 닫기%s\n", FAIL, label, agents)
+		if cs.callerIn {
+			fmt.Fprintf(w, "    %s호출한 패널도 닫힘%s\n", YELLOW, RESET)
+		}
 	default:
-		fmt.Printf("  %s %s 유지 %s· 이슈 폴더 밖 패널%s\n", SKIP, label, MUTED, RESET)
+		fmt.Fprintf(w, "  %s %s 유지  %s%s%s\n", SKIP, label, MUTED, reason, RESET)
 	}
 
 	if len(cs.sessions) > 0 {
-		fmt.Println()
-		fmt.Printf("%sClaude 백그라운드 세션%s\n", MUTED, RESET)
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "%sClaude 백그라운드 세션%s\n", MUTED, RESET)
 		for _, s := range cs.sessions {
 			busy := ""
 			if s.State == "working" {
 				busy = fmt.Sprintf("  %s작업 중%s", YELLOW, RESET)
 			}
-			fmt.Printf("  %s %s 종료·목록에서 제거 %s· %s%s%s\n", FAIL, s.label(), MUTED, s.ID, RESET, busy)
+			fmt.Fprintf(w, "  %s %s 제거 %s· %s%s%s\n", FAIL, s.label(), MUTED, s.ID, RESET, busy)
 		}
 	}
-	return 0
 }
 
-// cleanFlow 는 확인을 받고 정리한다. 정리했으면 true.
-// 원격 브랜치 삭제는 기본 선택이고 되돌리기 어려워서 언제나 y 를 입력받는다. 원격 브랜치를 남기면
-// 잃는 것이 있을 때만 입력받는다.
+// cleanFlow 는 목록의 ^X 다. 확인을 받고 정리한다. 정리했으면 true.
 func cleanFlow(dir string) bool {
 	cs, errText := cleanScan(dir)
 	if cs == nil {
@@ -332,11 +371,12 @@ func cleanFlow(dir string) bool {
 	}
 	name := base(dir)
 	qd := shellQuote(dir)
+	planCmd := "ISSUE_TREE_COLOR=1 " + selfCmd + " clean " + qd + " --dry-run --remote"
 	out, rc := fz("delete\t정리 · 원격 브랜치 삭제\nkeep\t정리 · 원격 브랜치 유지\ncancel\t취소\n", nil,
 		"--delimiter=\t", "--with-nth=2", "--no-sort", "--disabled",
 		"--input-label= 정리 · "+name+" ", "--input-label-pos=2",
 		"--header=↑↓ 선택 · ↵ 실행 · esc 취소",
-		"--preview=ISSUE_TREE_COLOR=1 "+selfCmd+" clean-plan "+qd+" {1}",
+		"--preview=if [ {1} = cancel ]; then printf '변경 없음\\n\\n'; m=keep; else m={1}; fi; "+planCmd+" \"$m\"",
 		"--preview-window=right,62%,wrap", "--preview-label= 정리 내용 ", "--preview-label-pos=2")
 	if rc > 1 && rc != 130 {
 		fzfFailed(rc)
@@ -347,22 +387,12 @@ func cleanFlow(dir string) bool {
 		return false
 	}
 
-	if warn := cs.warnings(mode); len(warn) > 0 || mode == "delete" {
-		var lines []string
-		if len(warn) > 0 {
-			lines = append(lines, YELLOW+"⚠ 복구 불가"+RESET)
-			for _, w := range warn {
-				lines = append(lines, "  "+w)
-			}
-		}
-		if mode == "delete" {
-			lines = append(lines, "원격 브랜치 삭제 · origin/"+cs.branch)
-		}
-		header := strings.Join(lines, "\n")
+	if cs.needsConfirm(mode) {
+		header := strings.Join(cs.confirmLines(mode), "\n")
 		out, rc := fz("", nil, "--disabled", "--print-query",
-			"--input-label= 확인 · "+name+" · y 입력 후 ↵ 삭제 ", "--input-label-pos=2",
+			"--input-label= y ↵ 삭제 · "+name+" ", "--input-label-pos=2",
 			"--header="+header,
-			"--preview=ISSUE_TREE_COLOR=1 "+selfCmd+" clean-plan "+qd+" "+mode,
+			"--preview="+planCmd+" "+mode,
 			"--preview-window=right,62%,wrap", "--preview-label= 정리 내용 ", "--preview-label-pos=2")
 		if rc > 1 && rc != 130 {
 			fzfFailed(rc)
@@ -373,7 +403,7 @@ func cleanFlow(dir string) bool {
 		}
 		if q := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0]); q != "y" && q != "Y" {
 			clearScreen()
-			fmt.Printf("%s y 아님 · 삭제 취소\n", SKIP)
+			fmt.Printf("%s 취소함\n", SKIP)
 			pause("↵ 돌아가기")
 			return false
 		}
@@ -382,13 +412,44 @@ func cleanFlow(dir string) bool {
 	return true
 }
 
-// doClean 은 계획대로 지운다. worktree 를 지우다 실패하면 이슈 폴더는 남긴다. 백그라운드 세션은
-// 폴더를 지우기 전에 끄고 목록에서 지운다. popup 을 연 워크스페이스를 닫으면 popup 도 같이 끝나서, 워크스페이스는
-// 다른 정리를 마친 뒤 맨 끝에 닫는다.
+// doClean 은 popup 의 정리다. 실패가 있으면 입력을 기다린 뒤 워크스페이스를 닫는다. popup 을 연 워크스페이스를
+// 닫으면 popup 도 같이 끝나서, 워크스페이스는 다른 정리를 마친 뒤 맨 끝에 닫는다.
 func doClean(cs *cleanPlan, mode string) {
 	clearScreen()
 	fmt.Printf("%s정리%s  %s%s/%s\n", BOLD, RESET, MUTED, tilde(cs.dir), RESET)
 	fmt.Println()
+	failed := runClean(os.Stdout, cs, mode)
+	closeWS, _ := cs.wsDecision(false)
+	if failed > 0 {
+		next := "목록으로"
+		if closeWS {
+			next = "워크스페이스 닫고 목록으로"
+		}
+		pause(fmt.Sprintf("실패 %d개 · ↵ %s", failed, next))
+	}
+	saveTags()
+	if closeWS {
+		if err := closeWorkspace(cs); err != nil {
+			fmt.Printf("  %s %s\n", FAIL, err)
+			pause("↵ 목록으로")
+		}
+	}
+}
+
+func closeWorkspace(cs *cleanPlan) error {
+	if _, stderr, code := run("", nil, herdrBin, "workspace", "close", cs.ws); code != 0 {
+		label := cs.wsLabel
+		if label == "" {
+			label = cs.ws
+		}
+		return fmt.Errorf("워크스페이스 %s  %s%s%s", label, RED, errMsg(stderr), RESET)
+	}
+	return nil
+}
+
+// runClean 은 계획대로 지우고 결과를 줄마다 쓴다. 워크스페이스는 닫지 않는다. 실패 수를 돌려준다.
+// worktree 를 지우다 실패하면 이슈 폴더는 남긴다. 백그라운드 세션은 폴더를 지우기 전에 끄고 목록에서 지운다.
+func runClean(w io.Writer, cs *cleanPlan, mode string) int {
 	failed := 0
 
 	// claude stop 은 세션을 목록에 남기므로 claude rm 으로 끄고 목록에서도 지운다. rm 은 세션이 만든
@@ -396,7 +457,7 @@ func doClean(cs *cleanPlan, mode string) {
 	for _, s := range cs.sessions {
 		out, stderr, code := run("", nil, claudeBin, "rm", s.ID)
 		if code == 0 {
-			fmt.Printf("  %s %s  Claude 세션 제거\n", OK, s.label())
+			fmt.Fprintf(w, "  %s %s  Claude 세션 제거\n", OK, s.label())
 			continue
 		}
 		why := errMsg(stderr)
@@ -404,9 +465,9 @@ func doClean(cs *cleanPlan, mode string) {
 			why = errMsg(out)
 		}
 		if _, stderr, code := run("", nil, claudeBin, "stop", s.ID); code == 0 {
-			fmt.Printf("  %s %s  Claude 세션 종료 · 목록 남음  %s%s%s\n", SKIP, s.label(), YELLOW, why, RESET)
+			fmt.Fprintf(w, "  %s %s  Claude 세션 종료만  %s%s%s\n", SKIP, s.label(), YELLOW, why, RESET)
 		} else {
-			fmt.Printf("  %s %s  Claude 세션  %s%s%s\n", FAIL, s.label(), RED, errMsg(stderr), RESET)
+			fmt.Fprintf(w, "  %s %s  Claude 세션  %s%s%s\n", FAIL, s.label(), RED, errMsg(stderr), RESET)
 		}
 		failed++
 	}
@@ -414,7 +475,7 @@ func doClean(cs *cleanPlan, mode string) {
 
 	for _, r := range cs.rows {
 		if !isDir(r.repo) {
-			fmt.Printf("  %s %s  %s레포 없음 · 건너뜀%s\n", SKIP, base(r.repo), MUTED, RESET)
+			fmt.Fprintf(w, "  %s %s  %s레포 없음 · 건너뜀%s\n", SKIP, base(r.repo), MUTED, RESET)
 			continue
 		}
 		listed, _ := git(r.repo, "worktree", "list", "--porcelain")
@@ -426,27 +487,27 @@ func doClean(cs *cleanPlan, mode string) {
 		}
 		if exists(r.wt) || registered {
 			if _, stderr, code := gitErr(r.repo, "worktree", "remove", "--force", r.wt); code == 0 {
-				fmt.Printf("  %s %s  worktree 제거\n", OK, base(r.repo))
+				fmt.Fprintf(w, "  %s %s  worktree 제거\n", OK, base(r.repo))
 			} else {
-				fmt.Printf("  %s %s  worktree  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
+				fmt.Fprintf(w, "  %s %s  worktree  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
 				failed++
 			}
 		}
 	}
 	for _, e := range cs.extras {
 		if _, stderr, code := gitErr(e.repo, "worktree", "remove", "--force", e.sub); code == 0 {
-			fmt.Printf("  %s %s  worktree 제거 %s(%s)%s\n", OK, base(e.sub), MUTED, base(e.repo), RESET)
+			fmt.Fprintf(w, "  %s %s  worktree 제거 %s(%s)%s\n", OK, base(e.sub), MUTED, base(e.repo), RESET)
 		} else {
-			fmt.Printf("  %s %s  %s%s%s\n", FAIL, base(e.sub), RED, errMsg(stderr), RESET)
+			fmt.Fprintf(w, "  %s %s  %s%s%s\n", FAIL, base(e.sub), RED, errMsg(stderr), RESET)
 			failed++
 		}
 	}
 
 	if failed == sessionFailed {
 		os.RemoveAll(cs.dir)
-		fmt.Printf("  %s 이슈 폴더 삭제\n", OK)
+		fmt.Fprintf(w, "  %s 이슈 폴더 삭제\n", OK)
 	} else {
-		fmt.Printf("  %s %s이슈 폴더 유지 · worktree 제거 실패%s\n", SKIP, YELLOW, RESET)
+		fmt.Fprintf(w, "  %s %s이슈 폴더 유지 · worktree 제거 실패%s\n", SKIP, YELLOW, RESET)
 	}
 
 	for _, rp := range cs.repos {
@@ -463,12 +524,12 @@ func doClean(cs *cleanPlan, mode string) {
 			continue
 		}
 		if r.onMain {
-			fmt.Printf("  %s %s  브랜치 유지 %s(main 체크아웃이 이 브랜치)%s\n", SKIP, base(r.repo), MUTED, RESET)
+			fmt.Fprintf(w, "  %s %s  브랜치 유지 %s· main 체크아웃 중%s\n", SKIP, base(r.repo), MUTED, RESET)
 		} else if showRef(r.repo, "refs/heads/"+cs.branch) {
 			if _, stderr, code := gitErr(r.repo, "branch", "-D", cs.branch); code == 0 {
-				fmt.Printf("  %s %s  로컬 브랜치 삭제\n", OK, base(r.repo))
+				fmt.Fprintf(w, "  %s %s  로컬 브랜치 삭제\n", OK, base(r.repo))
 			} else {
-				fmt.Printf("  %s %s  로컬 브랜치  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
+				fmt.Fprintf(w, "  %s %s  로컬 브랜치  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
 				failed++
 			}
 		}
@@ -476,37 +537,227 @@ func doClean(cs *cleanPlan, mode string) {
 			_, stderr, code := gitNet(r.repo, "ls-remote", "--exit-code", "--heads", "origin", cs.branch)
 			switch {
 			case code == 2:
-				fmt.Printf("  %s %s  %s원격 브랜치 없음%s\n", SKIP, base(r.repo), MUTED, RESET)
+				fmt.Fprintf(w, "  %s %s  %s원격 브랜치 없음%s\n", SKIP, base(r.repo), MUTED, RESET)
 			case code != 0:
-				fmt.Printf("  %s %s  원격 확인 실패  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
+				fmt.Fprintf(w, "  %s %s  원격 확인 실패  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
 				failed++
 			default:
 				if _, stderr, code := gitNet(r.repo, "push", "--quiet", "origin", "--delete", cs.branch); code == 0 {
-					fmt.Printf("  %s %s  원격 브랜치 삭제\n", OK, base(r.repo))
+					fmt.Fprintf(w, "  %s %s  원격 브랜치 삭제\n", OK, base(r.repo))
 				} else {
-					fmt.Printf("  %s %s  원격 브랜치  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
+					fmt.Fprintf(w, "  %s %s  원격 브랜치  %s%s%s\n", FAIL, base(r.repo), RED, errMsg(stderr), RESET)
 					failed++
 				}
 			}
 		}
 	}
+	return failed
+}
 
-	if failed > 0 {
-		next := "목록으로"
-		if cs.wsClose && cs.ws != "" {
-			next = "워크스페이스 닫고 목록으로"
-		}
-		pause(fmt.Sprintf("실패 %d개 · ↵ %s", failed, next))
+type cleanOpts struct {
+	tag, remote                 string
+	dryRun, yes, keepWS, asJSON bool
+}
+
+func cleanCmd() *cobra.Command {
+	var o cleanOpts
+	cmd := &cobra.Command{
+		Use:   "clean <tree> --remote delete|keep",
+		Short: "Remove a tree's worktrees, branches, folder, and sessions, then close its workspace",
+		Long: `Remove each repository's worktree and local branch, keeping the branch when the main
+checkout is on it; --remote delete also deletes the remote branch. Claude background
+sessions started inside the issue folder are stopped and removed from claude agents, then
+the issue folder is deleted. If any worktree cannot be removed, the issue folder stays.
+
+The workspace closes last, after every result is printed. A tagged workspace always
+closes; a workspace found by pane folders closes only when every pane is in the issue
+folder or a main checkout of its repositories. If the calling pane is in that workspace,
+closing it ends the caller too.
+
+Deleting the remote branch always asks for y. Keeping it asks only when cleanup would lose
+uncommitted changes, commits found nowhere else, or other files in the issue folder.
+Without a terminal, --yes answers; without --yes it exits with 3 and removes nothing.`,
+		Example: `  issue-tree clean 42-auth --dry-run
+  issue-tree clean 42-auth --remote keep
+  issue-tree clean 42 --tag auth --remote delete --yes`,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeTree,
+		RunE: func(_ *cobra.Command, args []string) error {
+			return runCleanCLI(args[0], o)
+		},
 	}
+	addTreeFlags(cmd, &o.tag)
+	f := cmd.Flags()
+	f.StringVar(&o.remote, "remote", "", "remote branch: delete | keep (keep by default with --dry-run)")
+	f.BoolVar(&o.dryRun, "dry-run", false, "print the plan without removing anything")
+	f.BoolVar(&o.yes, "yes", false, "answer y to the confirmation")
+	f.BoolVar(&o.keepWS, "keep-workspace", false, "leave the workspace open")
+	f.BoolVar(&o.asJSON, "json", false, "print the plan as JSON (with --dry-run)")
+	cmd.RegisterFlagCompletionFunc("remote", completeRemote)
+	return cmd
+}
+
+func runCleanCLI(input string, o cleanOpts) error {
+	if err := needEnv(); err != nil {
+		return err
+	}
+	mode := o.remote
+	switch {
+	case mode == "" && o.dryRun:
+		mode = "keep"
+	case mode == "":
+		return fail(exitUsage, "--remote delete 또는 --remote keep 필요")
+	case mode != "delete" && mode != "keep":
+		return fail(exitUsage, "--remote 는 delete 나 keep · '%s'", mode)
+	}
+	if o.asJSON && !o.dryRun {
+		return fail(exitUsage, "--json 은 --dry-run 과만 씀")
+	}
+	dir, err := treeArg(input, o.tag)
+	if err != nil {
+		return err
+	}
+	cs, errText := cleanScan(dir)
+	if cs == nil {
+		return &exitError{exitFail, errText}
+	}
+	if o.dryRun {
+		if o.asJSON {
+			return writeJSON(cs.toJSON(mode, o.keepWS))
+		}
+		printCleanPlan(os.Stdout, cs, mode, o.keepWS)
+		return nil
+	}
+
+	if cs.needsConfirm(mode) && !o.yes {
+		if !isTTY(os.Stdin) {
+			printCleanPlan(os.Stderr, cs, mode, o.keepWS)
+			fmt.Fprintln(os.Stderr)
+			fmt.Fprintln(os.Stderr, strings.Join(cs.confirmLines(mode), "\n"))
+			return fail(exitConfirm, "확인 필요 · --yes 로 진행")
+		}
+		printCleanPlan(os.Stdout, cs, mode, o.keepWS)
+		fmt.Println()
+		fmt.Println(strings.Join(cs.confirmLines(mode), "\n"))
+		fmt.Print("삭제할까요? [y/N] ")
+		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.TrimSpace(answer); a != "y" && a != "Y" {
+			return fail(exitConfirm, "취소함")
+		}
+		fmt.Println()
+	}
+
+	fmt.Printf("%s정리%s  %s%s/%s\n", BOLD, RESET, MUTED, tilde(cs.dir), RESET)
+	failed := runClean(os.Stdout, cs, mode)
 	saveTags()
-	if cs.ws != "" && cs.wsClose {
-		if _, stderr, code := run("", nil, herdrBin, "workspace", "close", cs.ws); code != 0 {
-			label := cs.wsLabel
-			if label == "" {
-				label = cs.ws
-			}
-			fmt.Printf("  %s 워크스페이스 %s  %s%s%s\n", FAIL, label, RED, errMsg(stderr), RESET)
-			pause("↵ 목록으로")
+	closeWS, reason := cs.wsDecision(o.keepWS)
+	label := cs.wsLabel
+	if label == "" {
+		label = cs.ws
+	}
+	switch {
+	case closeWS:
+		// 호출한 패널이 그 워크스페이스에 있으면 닫는 순간 이 프로세스도 끝나므로 결과를 먼저 다 쓴다.
+		fmt.Printf("  %s 워크스페이스 %s 닫기  %s%s%s\n", OK, label, MUTED, reason, RESET)
+		if failed > 0 && cs.callerIn {
+			fmt.Fprintf(os.Stderr, "실패 %d개\n", failed)
+		}
+		os.Stdout.Sync()
+		if err := closeWorkspace(cs); err != nil {
+			fmt.Printf("  %s %s\n", FAIL, err)
+			failed++
+		}
+	case cs.ws != "":
+		fmt.Printf("  %s 워크스페이스 %s 유지  %s%s%s\n", SKIP, label, MUTED, reason, RESET)
+	}
+	if failed > 0 {
+		return fail(exitFail, "실패 %d개", failed)
+	}
+	return nil
+}
+
+type cleanJSON struct {
+	Tree      string              `json:"tree"`
+	Branch    string              `json:"branch"`
+	Mode      string              `json:"mode"`
+	Confirm   bool                `json:"confirm"`
+	Warnings  []string            `json:"warnings"`
+	Worktrees []cleanWorktreeJS   `json:"worktrees"`
+	Extras    []cleanExtraJS      `json:"extras"`
+	Branches  []cleanBranchJS     `json:"branches"`
+	Files     []string            `json:"files"`
+	Links     []string            `json:"links"`
+	Sessions  []bgSession         `json:"sessions"`
+	Workspace *cleanWorkspaceJSON `json:"workspace"`
+}
+
+type cleanWorktreeJS struct {
+	Repo     string `json:"repo"`
+	Worktree string `json:"worktree"`
+	Exists   bool   `json:"exists"`
+	Dirty    int    `json:"dirty"`
+	Ignored  int    `json:"ignored"`
+}
+
+type cleanExtraJS struct {
+	Path  string `json:"path"`
+	Repo  string `json:"repo"`
+	Dirty int    `json:"dirty"`
+	Lost  int    `json:"lost"`
+}
+
+// cleanBranchJS 의 delete 는 로컬 브랜치를 지우는지다. main 체크아웃이 그 브랜치면 false 다.
+type cleanBranchJS struct {
+	Repo   string `json:"repo"`
+	Delete bool   `json:"delete"`
+	Lost   int    `json:"lost"`
+}
+
+type cleanWorkspaceJSON struct {
+	ID             string   `json:"id"`
+	Label          string   `json:"label"`
+	How            string   `json:"how"`
+	Close          bool     `json:"close"`
+	Reason         string   `json:"reason"`
+	Agents         []string `json:"agents"`
+	IncludesCaller bool     `json:"includes_caller"`
+}
+
+func (cs *cleanPlan) toJSON(mode string, keepWS bool) cleanJSON {
+	out := cleanJSON{
+		Tree: cs.dir, Branch: cs.branch, Mode: mode, Confirm: cs.needsConfirm(mode), Warnings: cs.warnings(mode),
+		Worktrees: []cleanWorktreeJS{}, Extras: []cleanExtraJS{}, Branches: []cleanBranchJS{},
+		Files: cs.files, Links: cs.links, Sessions: cs.sessions,
+	}
+	for _, r := range cs.rows {
+		out.Worktrees = append(out.Worktrees, cleanWorktreeJS{r.repo, r.wt, r.exists, r.dirty, r.ignored})
+		lost := r.lostKeep
+		if mode == "delete" {
+			lost = r.lostDelete
+		}
+		if r.onMain {
+			lost = 0
+		}
+		out.Branches = append(out.Branches, cleanBranchJS{r.repo, !r.onMain, lost})
+	}
+	for _, e := range cs.extras {
+		out.Extras = append(out.Extras, cleanExtraJS{e.sub, e.repo, e.dirty, e.lost})
+	}
+	for _, p := range []*[]string{&out.Warnings, &out.Files, &out.Links} {
+		if *p == nil {
+			*p = []string{}
 		}
 	}
+	if out.Sessions == nil {
+		out.Sessions = []bgSession{}
+	}
+	if cs.ws != "" {
+		closeWS, reason := cs.wsDecision(keepWS)
+		agents := cs.agents
+		if agents == nil {
+			agents = []string{}
+		}
+		out.Workspace = &cleanWorkspaceJSON{cs.ws, cs.wsLabel, cs.wsHow, closeWS, reason, agents, cs.callerIn}
+	}
+	return out
 }

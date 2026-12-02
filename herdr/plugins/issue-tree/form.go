@@ -431,7 +431,7 @@ func cmdFormPreview(s, id, q string) int {
 			fmt.Println()
 			fmt.Printf("%s 폴더 충돌 · %s\n", FAIL, why)
 			if strings.HasPrefix(why, otherIssue) {
-				fmt.Printf("%s같은 이슈면 목록 ^E 로 그 tree 의 이슈 저장소 수정 · 다른 이슈면 태그 변경%s\n", MUTED, RESET)
+				fmt.Printf("%s같은 이슈면 목록 ^E 로 저장소 수정 · 다른 이슈면 태그 변경%s\n", MUTED, RESET)
 			}
 		}
 	case id == "session":
@@ -447,11 +447,11 @@ func cmdFormPreview(s, id, q string) int {
 		fmt.Printf("%s%s%s\n", BOLD, sessionText(f.Dir, rows, f.Session), RESET)
 		fmt.Printf("%s%s%s\n", MUTED, tilde(path), RESET)
 		fmt.Println()
-		fmt.Println("오른쪽 claude agents 패널과 새 Claude 세션의 시작 폴더")
+		fmt.Println("claude agents 패널과 새 세션이 시작하는 폴더")
 		fmt.Println()
 		fmt.Println(sessionCleanNote(f.Dir, path))
 		fmt.Println()
-		fmt.Printf("%s↵ 폴더 선택 · 목록 ^S 로 변경 가능%s\n", MUTED, RESET)
+		fmt.Printf("%s↵ 선택 · 나중에 목록 ^S 로 변경%s\n", MUTED, RESET)
 	case id == "repos" || id == "go":
 		if f.Num == "" {
 			fmt.Printf("%s이슈 미입력%s\n", MUTED, RESET)

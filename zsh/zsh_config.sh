@@ -31,6 +31,10 @@ if command -v fzf >/dev/null 2>&1; then
   fzf_init="$(fzf --zsh 2>/dev/null)" && eval "$fzf_init"
   unset fzf_init
 fi
+# herdr issue-tree plugin command (linked by its install.sh)
+if (( $+commands[issue-tree] )); then
+  source <(issue-tree completion zsh 2>/dev/null)
+fi
 
 ## Terminal input modes
 # A program that exits without restoring the terminal (an SSH session dropped while the

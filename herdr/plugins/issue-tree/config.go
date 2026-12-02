@@ -182,8 +182,8 @@ func isTTY(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// requireEnv 는 WORKTREE 와 WORKSPACE 가 폴더인지 본다.
-func requireEnv() bool {
+// envProblem 은 WORKTREE 나 WORKSPACE 가 폴더가 아닐 때의 안내 두 줄이다. 둘 다 폴더면 빈 값.
+func envProblem() string {
 	for _, kv := range [][2]string{{"WORKTREE", worktreeDir}, {"WORKSPACE", workspaceDir}} {
 		if fi, err := os.Stat(kv[1]); kv[1] != "" && err == nil && fi.IsDir() {
 			continue
@@ -192,8 +192,15 @@ func requireEnv() bool {
 		if cfgDir == "" {
 			cfgDir = "<plugin config-dir>"
 		}
-		fmt.Printf("%s%s 설정 오류%s · '%s' (폴더 아님)\n", RED, kv[0], RESET, kv[1])
-		fmt.Printf("설정 위치 · herdr 서버 환경 또는 %s/config.sh\n", cfgDir)
+		return fmt.Sprintf("%s 가 폴더 아님 · '%s'\n설정 · herdr 서버 환경이나 %s/config.sh", kv[0], kv[1], cfgDir)
+	}
+	return ""
+}
+
+// requireEnv 는 popup 에서 WORKTREE 와 WORKSPACE 가 폴더인지 보고, 아니면 안내를 화면에 쓴다.
+func requireEnv() bool {
+	if p := envProblem(); p != "" {
+		fmt.Printf("%s%s%s\n", RED, p, RESET)
 		return false
 	}
 	return true

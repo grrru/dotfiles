@@ -126,7 +126,7 @@ func pickSession(dir string, rows []repoRow, current, title string) (string, boo
 		fmt.Fprintf(&items, "%s\t%s%s  %s  %s%s%s\n", c.key, c.label, strings.Repeat(" ", w-cellWidth(c.label)),
 			sessionCleanNote(dir, c.path), MUTED, tilde(c.path), RESET)
 	}
-	header := "↵ 선택 · / 나 ~ 로 시작하면 폴더 직접 입력 · esc 건너뛰기"
+	header := "↵ 선택 · / ~ 로 경로 입력 · esc 건너뛰기"
 	query := ""
 	if p, ok := strings.CutPrefix(current, "path:"); ok {
 		query = tilde(p)
@@ -183,7 +183,7 @@ func sessionFlow(dir string) string {
 	}
 	msg := OK + " " + base(dir) + " 세션 폴더 · " + sessionText(dir, rows, path)
 	if _, _, open := workspaceFor(dir); open {
-		msg += " · 워크스페이스를 새로 열 때 적용"
+		msg += " · 다시 열 때 적용"
 	}
 	return msg
 }
@@ -206,14 +206,14 @@ func sessionArg(arg, dir string, rows []repoRow) (string, error) {
 				return r.Worktree, nil
 			}
 		}
-		return "", fmt.Errorf("--session %s · tree 에 그 레포 없음 (%s)", arg, repoNames(dir))
+		return "", fmt.Errorf("--session %s · 레포 없음 (있는 레포: %s)", arg, repoNames(dir))
 	}
 	if abs, err := filepath.Abs(arg); err == nil {
 		if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
 			return abs, nil
 		}
 	}
-	return "", fmt.Errorf("--session %s · issue, worktree[:<레포>], main[:<레포>], 폴더 경로 중 하나", arg)
+	return "", fmt.Errorf("--session %s · issue | worktree[:<레포>] | main[:<레포>] | 경로", arg)
 }
 
 // cellWidth 는 터미널 칸 수다. 한글과 한자, 전각 문자는 두 칸으로 센다.
