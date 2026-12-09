@@ -150,6 +150,21 @@ func needEnv() error {
 	return nil
 }
 
+// treeByName 은 폴더 경로나 $WORKTREE 바로 아래 폴더 이름이 가리키는 tree 다. 아니면 빈 값.
+func treeByName(input string) string {
+	dir := ""
+	switch {
+	case strings.HasPrefix(input, "/") || strings.HasPrefix(input, "~"):
+		dir = filepath.Clean(expandValue(input))
+	case input != "" && !strings.Contains(input, "/"):
+		dir = filepath.Join(worktreeDir, input)
+	}
+	if dir != "" && hasTracker(dir) {
+		return dir
+	}
+	return ""
+}
+
 // treeArg 는 <tree> 인자를 이슈 폴더로 바꾼다. 하나로 정할 수 없으면 exit 2 오류다.
 func treeArg(input, tag string) (string, error) {
 	tag = sanitizeTag(tag)
@@ -185,6 +200,9 @@ func treeArg(input, tag string) (string, error) {
 	case 1:
 		return trees[0], nil
 	case 0:
+		if others := sameNumberTrees(num); len(others) > 0 {
+			return "", fail(exitUsage, "tree 없음 · %s\n번호가 같은 다른 이슈의 tree · %s", issueLabel(issueRepo, num), strings.Join(others, " "))
+		}
 		return "", fail(exitUsage, "tree 없음 · %s\n목록 · issue-tree list", issueLabel(issueRepo, num))
 	}
 	var names []string
@@ -242,11 +260,12 @@ func completeTree(_ *cobra.Command, args []string, _ string) ([]string, cobra.Sh
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
-// completeIssue 는 setup <issue> 의 후보다. 지금 tree 들의 이슈 번호와 그 태그다.
-func completeIssue(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+// completeIssue 는 setup 첫 인자의 후보다. tree 폴더 이름과, 지금 tree 들의 이슈 번호와 그 태그다.
+func completeIssue(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	out, _ := completeTree(cmd, args, toComplete)
 	tags := map[string][]string{}
 	var nums []string
 	for _, dir := range treeDirs() {
@@ -259,7 +278,6 @@ func completeIssue(_ *cobra.Command, args []string, _ string) ([]string, cobra.S
 			tags[n] = append(tags[n], t)
 		}
 	}
-	var out []string
 	for _, n := range nums {
 		desc := strings.Join(tags[n], " ")
 		if desc == "" {
@@ -293,12 +311,8 @@ func setupTreeDir(cmd *cobra.Command, args []string) string {
 	if len(args) == 0 {
 		return ""
 	}
-	num, ok := parseIssueRef(args[0])
-	if !ok {
-		return ""
-	}
 	tag, _ := cmd.Flags().GetString("tag")
-	if dir, isTree, _ := treeFor(num, sanitizeTag(tag), parseIssueRepo(args[0])); isTree {
+	if dir, _, _, existing, err := setupTarget(args[0], tag, cmd.Flags().Changed("tag")); err == nil && existing {
 		return dir
 	}
 	return ""

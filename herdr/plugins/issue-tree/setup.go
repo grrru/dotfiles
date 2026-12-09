@@ -177,28 +177,88 @@ func doSetup(dir, num, issueRepo, branch, session string, repos []string) bool {
 type setupOpts struct {
 	tag, pane, here, session string
 	repos                    []string
-	noOpen                   bool
+	noOpen, tagSet           bool
+}
+
+// setupTarget 은 setup 이 쓸 tree 폴더다. existing 이면 이미 있는 tree 이고, 아니면 새로 만들 폴더다.
+// ref 가 이슈 번호·링크가 아니면 tree 폴더 경로나 이름으로 본다. --tag 를 주지 않으면 그 이슈의 tree 가
+// 하나일 때 그 tree 에 더하고, 여럿이거나 번호만 같은 다른 이슈의 tree 가 있으면 새 tree 를 만들지 않는다.
+func setupTarget(ref, tag string, tagSet bool) (dir, num, issueRepo string, existing bool, err error) {
+	num, ok := parseIssueRef(ref)
+	if !ok {
+		if d := treeByName(ref); d != "" && !tagSet {
+			return d, issueNum(d), trackerGet(d, "ISSUE_REPO"), true, nil
+		}
+		return "", "", "", false, fail(exitUsage, "이슈 번호나 tree 아님 · '%s'", ref)
+	}
+	issueRepo = parseIssueRepo(ref)
+	tag = sanitizeTag(tag)
+	dir, isTree, why := treeFor(num, tag, issueRepo)
+	switch {
+	case isTree:
+		return dir, issueNum(dir), issueRepo, true, nil
+	case why != "":
+		msg := fmt.Sprintf("폴더 충돌 · %s (%s)", tilde(dir), why)
+		if strings.HasPrefix(why, otherIssue) {
+			msg += fmt.Sprintf("\n같은 이슈면 issue-tree issue %s <링크> · 다른 이슈면 --tag 변경", base(dir))
+		}
+		return "", "", "", false, &exitError{exitFail, msg}
+	case tagSet:
+		return dir, num, issueRepo, false, nil
+	}
+	same := treesForIssue(num, issueRepo)
+	if len(same) == 1 {
+		return same[0], issueNum(same[0]), issueRepo, true, nil
+	}
+	if len(same) > 1 {
+		var names []string
+		for _, d := range same {
+			names = append(names, base(d))
+		}
+		return "", "", "", false, fail(exitUsage, "tree 여러 개 · %s\n--tag 로 고르기", strings.Join(names, " "))
+	}
+	if others := sameNumberTrees(num); len(others) > 0 {
+		return "", "", "", false, fail(exitUsage, "번호가 같은 다른 이슈의 tree · %s\n그 tree 면 폴더 이름이나 이슈 링크로 · 새 tree 면 --tag", strings.Join(others, " "))
+	}
+	return dir, num, issueRepo, false, nil
+}
+
+// sameNumberTrees 는 이슈 번호가 num 인 tree 를 "폴더 (이슈)" 꼴로 돌려준다.
+func sameNumberTrees(num string) []string {
+	var out []string
+	for _, d := range treeDirs() {
+		if issueNum(d) == num {
+			out = append(out, base(d)+" ("+issueLabel(trackerGet(d, "ISSUE_REPO"), num)+")")
+		}
+	}
+	return out
 }
 
 func setupCmd() *cobra.Command {
 	var o setupOpts
 	cmd := &cobra.Command{
-		Use:   "setup <issue>",
+		Use:   "setup <issue | tree>",
 		Short: "Create a tree or add repositories to it, then open it",
-		Long: `Create the tree for <issue>, or add repositories to the issue's tree with that tag, then
-open its workspace. A new tree needs at least one --repo; without --repo an existing tree
-is only opened.
+		Long: `Create the tree for <issue>, or add repositories to an existing tree, then open its
+workspace. A new tree needs at least one --repo; without --repo an existing tree is only
+opened.
 
-<issue> is a number, #number, or issue link. A link's <host>/<owner>/<repo> is kept as the
-tree's issue repository. Issues are told apart by repository and number, so a folder that
-belongs to another issue (another repository, or a repository on one side only) is left
-alone; use another --tag.`,
+<issue> is a number, #number, or issue link; a link's <host>/<owner>/<repo> is kept as the
+tree's issue repository. Without --tag, setup adds to the issue's tree when it has exactly
+one, and refuses when it has several or when only trees of another issue with the same
+number exist. --tag picks a tree or names a new one; --tag "" makes an untagged tree.
+<tree> is a tree's folder path or folder name, such as 42-auth.
+
+Issues are told apart by repository and number, so a folder that belongs to another issue
+(another repository, or a repository on one side only) is left alone; use another --tag.`,
 		Example: `  issue-tree setup 42 --tag auth --repo backend-api --repo frontend
+  issue-tree setup 42-auth --repo web
   issue-tree setup 42 --tag auth --here "$HERDR_PANE_ID"
   issue-tree setup https://github.com/o/r/issues/42 --repo backend-api --no-open`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeIssue,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			o.tagSet = cmd.Flags().Changed("tag")
 			return runSetup(args[0], o)
 		},
 	}
@@ -224,29 +284,15 @@ func runSetup(ref string, o setupOpts) error {
 	if err := needEnv(); err != nil {
 		return err
 	}
-	num, okNum := parseIssueRef(ref)
-	if !okNum {
-		return fail(exitUsage, "이슈 번호 인식 실패 · '%s'", ref)
+	dir, num, issueRepo, isTree, err := setupTarget(ref, o.tag, o.tagSet)
+	if err != nil {
+		return err
 	}
-	issueRepo := parseIssueRepo(ref)
-	tag := sanitizeTag(o.tag)
-	dir, isTree, why := treeFor(num, tag, issueRepo)
-	branch := ""
-	switch {
-	case isTree:
+	branch := "issue/" + base(dir)
+	if isTree {
 		branch = trackerGet(dir, "BRANCH")
-		num = trackerGet(dir, "ISSUE_NUM")
-	case why != "":
-		msg := fmt.Sprintf("폴더 충돌 · %s (%s)", tilde(dir), why)
-		if strings.HasPrefix(why, otherIssue) {
-			msg += fmt.Sprintf("\n같은 이슈면 issue-tree issue %s <링크> · 다른 이슈면 --tag 변경", base(dir))
-		}
-		return &exitError{exitFail, msg}
-	default:
-		branch = "issue/" + issueSuffix(num, tag)
-		if len(o.repos) == 0 {
-			return fail(exitUsage, "새 tree 는 --repo 필요 · 후보: %s", repoBaseNames())
-		}
+	} else if len(o.repos) == 0 {
+		return fail(exitUsage, "새 tree 는 --repo 필요 · 후보: %s", repoBaseNames())
 	}
 	var picked []string
 	for _, name := range o.repos {

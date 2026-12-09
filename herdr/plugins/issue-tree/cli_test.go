@@ -364,6 +364,9 @@ func TestCompletion(t *testing.T) {
 	if out := complete("show", ""); !strings.Contains(out, "83-c\t#83 c · alpha-comp") {
 		t.Errorf("tree 후보 = %q", out)
 	}
+	if out := complete("setup", ""); !strings.Contains(out, "83-c\t") || !strings.Contains(out, "83\tc") {
+		t.Errorf("setup 후보 = %q", out)
+	}
 	out := complete("setup", "83", "--tag", "c", "--repo", "")
 	if !strings.Contains(out, "beta-comp\t") || strings.Contains(out, "alpha-comp") {
 		t.Errorf("--repo 후보 = %q", out)
@@ -431,5 +434,49 @@ func TestSetupRepoPath(t *testing.T) {
 
 	if rc := runCLI("clean", []string{"85", "--remote", "keep", "--yes"}); rc != 0 || exists(dir) || showRef(gamma, "refs/heads/issue/85") {
 		t.Errorf("바깥 레포 정리 = %d", rc)
+	}
+}
+
+func TestSetupExistingTree(t *testing.T) {
+	for _, n := range []string{"a-ex", "b-ex", "c-ex"} {
+		newRepo(t, n)
+	}
+	link := "https://example.com/o/r/issues/86"
+	repos := func(dir string) int { return len(repoRows(dir)) }
+	goal := filepath.Join(worktreeDir, "86-goal")
+	if rc := runCLI("setup", []string{link, "--tag", "goal", "--repo", "a-ex", "--no-open"}); rc != 0 {
+		t.Fatal(rc)
+	}
+	// 번호만 주면 저장소 있는 tree 와 다른 이슈라서, 태그 없는 새 tree 를 만들지 않고 그 tree 를 알려 준다.
+	if rc := runCLI("setup", []string{"86", "--repo", "b-ex", "--no-open"}); rc != exitUsage || exists(filepath.Join(worktreeDir, "86")) {
+		t.Errorf("번호만 = %d", rc)
+	}
+	// tree 폴더 이름이나, 그 이슈의 tree 가 하나뿐인 링크로 주면 그 tree 에 더한다.
+	if rc := runCLI("setup", []string{"86-goal", "--repo", "b-ex", "--no-open"}); rc != 0 || repos(goal) != 2 {
+		t.Errorf("폴더 이름 = %d, 레포 %d", rc, repos(goal))
+	}
+	if rc := runCLI("setup", []string{link, "--repo", "c-ex", "--no-open"}); rc != 0 || repos(goal) != 3 {
+		t.Errorf("링크 = %d, 레포 %d", rc, repos(goal))
+	}
+	// 그 이슈의 tree 가 여럿이면 --tag 로 고르게 한다.
+	if rc := runCLI("setup", []string{link, "--tag", "two", "--repo", "a-ex", "--no-open"}); rc != 0 {
+		t.Fatal(rc)
+	}
+	if rc := runCLI("setup", []string{link, "--repo", "b-ex", "--no-open"}); rc != exitUsage || repos(filepath.Join(worktreeDir, "86-two")) != 1 {
+		t.Errorf("tree 여럿 = %d", rc)
+	}
+	if rc := runCLI("setup", []string{"86-goal", "--tag", "goal", "--no-open"}); rc != exitUsage {
+		t.Errorf("폴더 이름과 --tag = %d", rc)
+	}
+
+	// 번호로 만든 tree 는 번호만으로 찾고, --tag "" 를 주면 태그 없는 새 tree 를 만든다.
+	if rc := runCLI("setup", []string{"87", "--tag", "x", "--repo", "a-ex", "--no-open"}); rc != 0 {
+		t.Fatal(rc)
+	}
+	if rc := runCLI("setup", []string{"87", "--repo", "b-ex", "--no-open"}); rc != 0 || repos(filepath.Join(worktreeDir, "87-x")) != 2 || exists(filepath.Join(worktreeDir, "87")) {
+		t.Errorf("번호 tree 에 더하기 = %d", rc)
+	}
+	if rc := runCLI("setup", []string{"87", "--tag", "", "--repo", "a-ex", "--no-open"}); rc != 0 || !hasTracker(filepath.Join(worktreeDir, "87")) {
+		t.Errorf("--tag \"\" = %d", rc)
 	}
 }

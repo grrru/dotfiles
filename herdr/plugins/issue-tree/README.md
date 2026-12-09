@@ -86,8 +86,11 @@ issue-tree clean 42-auth --remote keep
 A tree is named by its folder path, its folder name under `WORKTREE`, or its issue number
 or link with `--tag`; a bare number works when that issue has one tree.
 
-`setup` creates the tree, or adds the repositories to the issue's tree with that tag, and
-opens it in a new workspace. `--repo` takes a repository name under `WORKSPACE`, or a path
+`setup` creates the tree, or adds the repositories to an existing tree, and opens it in a
+new workspace. It takes an issue or a tree's folder name (`issue-tree setup 42-auth --repo
+web`). Without `--tag`, an issue with exactly one tree gets the repositories added to that
+tree; with several trees, or only trees of another issue with the same number, `setup`
+stops instead of making a new untagged tree (`--tag ""` makes one). `--repo` takes a repository name under `WORKSPACE`, or a path
 to the main checkout of any repository elsewhere; two repositories with the same folder
 name cannot share a tree, since worktrees are named `<folder>_<tree>`.
 
