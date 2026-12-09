@@ -10,7 +10,7 @@ the feature boundaries, not every dependency.
 | --- | --- |
 | Plugin management | lazy.nvim with a pinned `lazy-lock.json` |
 | Editing | blink.cmp, friendly-snippets, mini.pairs, Yanky, Treesitter comments |
-| Navigation and search | Snacks picker/explorer, Flash, Grug Far, Dropbar |
+| Navigation and search | Snacks picker, nvim-tree (floating), Flash, Grug Far, Dropbar |
 | Language support | Native Neovim LSP, nvim-lspconfig, Mason, SchemaStore, LazyDev |
 | Syntax | Treesitter highlighting, context, textobjects, and autotagging |
 | Formatting | Conform with format-on-save enabled by default |
@@ -57,7 +57,7 @@ local to the current buffer or `<leader>sk` to search all mappings.
 | Key | Action |
 | --- | --- |
 | `<leader><space>` / `<leader>ff` | Find files from the current directory / project root |
-| `<leader>e` / `<leader>E` | Open the explorer at the current directory / Git root |
+| `<leader>e` | Toggle the floating nvim-tree explorer at the current directory |
 | `<leader>sg` / `<leader>sG` | Grep from the current directory / project root |
 | `<S-h>` / `<S-l>` | Move to the previous / next buffer |
 | `<leader>bd` | Delete the current buffer |

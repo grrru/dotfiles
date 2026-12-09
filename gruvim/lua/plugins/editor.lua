@@ -517,6 +517,9 @@ return {
       },
       view = {
         signcolumn = "no",
+        float = {
+          enable = true,
+        },
       },
       renderer = {
         root_folder_label = function(path)
@@ -543,14 +546,6 @@ return {
           toggle_explorer(vim.uv.cwd())
         end,
         desc = "Explorer (cwd)",
-      },
-      {
-        "<leader>E",
-        function()
-          local root = vim.fs.root(0, { ".git" })
-          toggle_explorer(root or vim.uv.cwd())
-        end,
-        desc = "Explorer (git root)",
       },
     },
   },
