@@ -74,19 +74,28 @@ vim.api.nvim_create_autocmd("FileType", {
   end,
 })
 
--- Preserve view when switching buffers
+-- Preserve view when switching buffers. Views are kept per window and dropped
+-- once restored. A buffer-local view was overwritten by any other window that
+-- left the buffer -- nvim-tree's float opens on the current buffer and then
+-- switches to the tree -- and returning to the original window restored that
+-- float's view. A window coming back to a buffer it never left keeps its own.
 local preserve_view_group = augroup("preserve_view")
 vim.api.nvim_create_autocmd("BufLeave", {
   group = preserve_view_group,
-  callback = function()
-    vim.b._saved_view = vim.fn.winsaveview()
+  callback = function(args)
+    local views = vim.w._saved_views or {}
+    views[tostring(args.buf)] = vim.fn.winsaveview()
+    vim.w._saved_views = views
   end,
 })
 vim.api.nvim_create_autocmd("BufEnter", {
   group = preserve_view_group,
-  callback = function()
-    local saved = vim.b._saved_view
+  callback = function(args)
+    local views = vim.w._saved_views
+    local saved = views and views[tostring(args.buf)]
     if saved then
+      views[tostring(args.buf)] = nil
+      vim.w._saved_views = views
       vim.fn.winrestview(saved)
     end
   end,
