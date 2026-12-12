@@ -22,6 +22,14 @@ return {
     opts = {
       nes = { enabled = false },
       cli = {
+        tools = {
+          agy = {
+            cmd = { "agy" },
+            is_proc = "\\<agy\\>",
+            resume = { "--resume" },
+            continue = { "--continue" },
+          },
+        },
         mux = {
           -- Herdr only; elsewhere sessions open in a Neovim terminal.
           enabled = in_herdr,
