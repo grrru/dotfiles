@@ -86,7 +86,7 @@ pane-stack, which also holds the marked pane, is built and linked by its own `in
 (see its README); without it its keys do nothing.
 
 In workspace navigation (`C-a w`), `j` / `k` move between workspaces and `C-j` / `C-k`
-between panes. The layout presets are `herdr/scripts/pane-layout.sh`.
+between panes. The layout presets are `herdr/scripts/pane-layout.sh` (needs `jq` and `socat`).
 
 `~/.config/herdr` also holds the herdr server's sockets, logs, and session state, so
 `./install.sh config` links only `config.toml` and `scripts/` into it. Inside a herdr pane,

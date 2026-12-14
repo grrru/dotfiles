@@ -347,7 +347,7 @@ if [[ -f $layout_sh ]]; then
     l_c_m
     run "$M" new
     shown=$(focused)
-    # The preset moves every pane through a scratch tab: a burst of pane.moved hooks.
+    # The preset moves panes through a scratch tab: a burst of pane.moved hooks.
     HERDR_BIN_PATH=$herdr_bin HERDR_ACTIVE_PANE_ID=$shown sh "$layout_sh" three 30 >/dev/null
     sleep 2
     slot=$(rect_of "$shown")
