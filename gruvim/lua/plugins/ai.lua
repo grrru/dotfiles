@@ -1,11 +1,15 @@
 local in_herdr = vim.env.HERDR_ENV == "1"
+-- Herdr wins when it runs inside a Rex pane: Neovim's own pane is Herdr's.
+local in_rex = not in_herdr and (vim.env.REX_BLOCK or "") ~= ""
+-- The sidekick session backend for the multiplexer Neovim runs in (config/sidekick_<name>.lua).
+local mux_backend = (in_herdr and "herdr") or (in_rex and "rex") or nil
 
--- Inside Herdr, aim at the agent in Neovim's own tab when there is exactly one, so a
--- send needs no picker. Elsewhere, or with several agents in the tab, sidekick asks.
+-- Inside Herdr or Rex, aim at the agent in Neovim's own tab when there is exactly one, so
+-- a send needs no picker. Elsewhere, or with several agents in the tab, sidekick asks.
 ---@return sidekick.cli.Filter
 local function tab_filter()
-  local Herdr = require("config.sidekick_herdr")
-  local session = Herdr.enabled() and Herdr.tab_session() or nil
+  local Mux = mux_backend and require("config.sidekick_" .. mux_backend)
+  local session = Mux and Mux.enabled() and Mux.tab_session() or nil
   return session and { session = session } or {}
 end
 
@@ -31,23 +35,23 @@ return {
           },
         },
         mux = {
-          -- Herdr only; elsewhere sessions open in a Neovim terminal.
-          enabled = in_herdr,
-          backend = in_herdr and "herdr" or nil,
+          -- Herdr or Rex only; elsewhere sessions open in a Neovim terminal.
+          enabled = mux_backend ~= nil,
+          backend = mux_backend,
           -- new sessions open in a split taking 32% of the Neovim pane
           split = { vertical = true, size = 0.32 },
         },
       },
     },
     config = function(_, opts)
-      if in_herdr then
-        require("sidekick.cli.session").register("herdr", require("config.sidekick_herdr"))
+      if mux_backend then
+        require("sidekick.cli.session").register(mux_backend, require("config.sidekick_" .. mux_backend))
         -- setup() accepts only its built-in multiplexers for cli.mux.backend
         local Config = require("sidekick.config")
         local validate = Config.validate
         Config.validate = function(key, t)
           if key == "cli.mux.backend" then
-            t = vim.list_extend({ "herdr" }, t)
+            t = vim.list_extend({ mux_backend }, t)
           end
           return validate(key, t)
         end
@@ -57,12 +61,12 @@ return {
       -- The session picker only shows the multiplexer session name and the cwd, so
       -- several claude panes started in the same directory are indistinguishable. Their
       -- pane titles are not: claude keeps a summary of what it is doing in there, and
-      -- Herdr sessions carry that title.
+      -- Herdr and Rex sessions carry that title.
       local Select = require("sidekick.cli.ui.select")
       local format = Select.format
       Select.format = function(state, picker)
         local ret = format(state, picker)
-        local label = state.session and state.session.herdr_title
+        local label = state.session and (state.session.herdr_title or state.session.rex_title)
         if label then
           ret[#ret + 1] = { " " }
           ret[#ret + 1] = { vim.fn.strcharpart(label, 0, 60), "Comment" }

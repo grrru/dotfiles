@@ -45,7 +45,7 @@ fi
 # keeps startup output-free for Powerlevel10k's instant prompt.
 autoload -Uz add-zsh-hook
 _input_modes_dirty=0
-_input_modes_mark_dirty() { _input_modes_dirty=1 }
+_input_modes_mark_dirty() { _input_modes_dirty=1; }
 _input_modes_reset() {
   (( _input_modes_dirty )) || return 0
   _input_modes_dirty=0
@@ -56,3 +56,10 @@ add-zsh-hook precmd _input_modes_reset
 
 ## Deduplicate PATH (zsh built-in unique array)
 typeset -U path
+
+# Rex pane stacks (rex/init.lua): when the shell of a stack's shown terminal exits,
+# hand its slot to the stack's next terminal before the pane closes.
+if [[ ${TERM_PROGRAM:-} == rex && -n ${REX_BLOCK:-} ]]; then
+  _rex_pane_stack_exit() { command rex "do" stack_exiting -b "$REX_BLOCK" >/dev/null 2>&1; }
+  add-zsh-hook zshexit _rex_pane_stack_exit
+fi

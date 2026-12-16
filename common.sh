@@ -59,6 +59,12 @@ add_path --append "$HOME/.local/share/nvim/mason/bin"
 # Locale
 export LANG=en_US.UTF-8
 
+# Rex runs Ghostty's terminal core and answers the kitty graphics protocol, but
+# reports itself as "rex", which snacks.nvim doesn't know, so its images stay off.
+if [ "${TERM_PROGRAM:-}" = rex ]; then
+  export SNACKS_GHOSTTY=true
+fi
+
 # Dotfiles scripts
 # Prepended so the tracked scripts win over ad-hoc copies in ~/bin.
 if [ -n "${_dotfiles_dir:-}" ]; then

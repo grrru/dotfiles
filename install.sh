@@ -952,6 +952,18 @@ link_herdr_config() {
   link_path "$DOTFILES_DIR/herdr/scripts" "$herdr_dir/scripts"
 }
 
+# Only init.lua is linked, so anything else Rex keeps in ~/.config/rex stays local.
+link_rex_config() {
+  local rex_dir="$CONFIG_DIR/rex"
+
+  if [ ! -d "$rex_dir" ]; then
+    mkdir -p "$rex_dir"
+    chown_target_path "$rex_dir"
+  fi
+
+  link_path "$DOTFILES_DIR/rex/init.lua" "$rex_dir/init.lua"
+}
+
 install_configs() {
   mkdir -p "$CONFIG_DIR"
   chown_target_path "$CONFIG_DIR"
@@ -966,6 +978,11 @@ install_configs() {
   # Link herdr config only if herdr is installed
   if command_exists herdr; then
     link_herdr_config
+  fi
+
+  # Link Rex config only if Rex is installed (the Mac app, or the rex server on Linux)
+  if command_exists rex || [ -d /Applications/Rex.app ]; then
+    link_rex_config
   fi
 
   link_claude_keybindings
