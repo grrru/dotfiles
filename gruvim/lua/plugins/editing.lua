@@ -106,7 +106,7 @@ return {
       -- Mids are return, continue, break, else and case; without them only
       -- pairs that really open and close a block match, and the virtual text
       -- goes away on its own since it only shows on blocks reached by a mid
-      -- vim.g.matchup_delim_nomids = 1
+      vim.g.matchup_delim_nomids = 1
     end,
   },
 
