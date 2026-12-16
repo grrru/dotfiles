@@ -2,9 +2,7 @@
 
 [Back to README](../README.md)
 
-Gruvim is a Lua-based Neovim configuration built around native LSP and diagnostics,
-linked to `~/.config/nvim`. The plugin specs live under `lua/plugins/`; this page covers
-the feature boundaries, not every dependency.
+Neovim configuration, linked to `~/.config/nvim`. Plugin specs live in `lua/plugins/`.
 
 | Area | Main components |
 | --- | --- |
@@ -15,7 +13,7 @@ the feature boundaries, not every dependency.
 | Syntax | Treesitter highlighting, context, textobjects, and autotagging |
 | Formatting | Conform with format-on-save enabled by default |
 | Git | Gitsigns, Snacks Lazygit and Git pickers |
-| UI | Catppuccin Latte, OneDarkPro, lualine, bufferline, Noice, which-key |
+| UI | Catppuccin, nightfox, lualine, bufferline, Noice, which-key |
 | Markdown | In-buffer rendering and browser preview |
 | Sessions and AI | persistence.nvim and Sidekick |
 
@@ -35,19 +33,8 @@ Run `:GruvimMasonInstall` after the first start and after changing the managed l
 - External servers: `clangd` must be available on `PATH`; GDScript connects to Godot at
   `127.0.0.1:6005`
 
-Mason's bin directory comes last on `PATH`, so tools installed by `install.sh` win.
-Diagnostics come from the language servers (ShellCheck through the Bash language server);
-there is no separate lint runner.
-
-Conform formats on save and falls back to LSP formatting. Explicit formatters:
-
-| Filetype | Formatter |
-| --- | --- |
-| GDScript | `gdscript-formatter` |
-| Go | `goimports` |
-| Lua | `stylua` |
-| Python | `ruff_format` |
-| Shell | `shfmt` |
+Tools installed by `install.sh` win over Mason's. Diagnostics come from the language
+servers only. Conform formats on save with the formatters above, else with the LSP.
 
 ## Keymaps
 
@@ -74,14 +61,11 @@ local to the current buffer or `<leader>sk` to search all mappings.
 
 ## Sidekick
 
-Sidekick sends `@file` references, lines, and selections from Neovim to an AI CLI such as
-Claude Code running next to it (`<leader>at`, `<leader>al`, `<leader>af`, `<leader>av`).
-When Neovim runs inside a [herdr](https://herdr.dev) pane (`HERDR_ENV=1`), the CLI runs in
-a herdr pane; elsewhere it runs in a Neovim terminal.
+Sidekick sends files, lines, and selections to an AI CLI such as Claude Code
+(`<leader>at`, `<leader>al`, `<leader>af`, `<leader>av`). Inside herdr or Rex the CLI runs
+in a pane of the multiplexer (`lua/config/sidekick_herdr.lua`, `sidekick_rex.lua`);
+elsewhere in a Neovim terminal.
 
-Under herdr, `lua/config/sidekick_herdr.lua` provides the session backend:
-
-- Sends go straight to the agent in Neovim's own herdr tab when the tab has exactly one;
-  otherwise Sidekick opens its picker, which shows each agent's terminal title.
-- `<leader>aa` focuses that agent's pane.
-- A session started from the picker opens in a herdr split taking 32% of the Neovim pane.
+- With exactly one agent in Neovim's tab, sends go straight to it; otherwise a picker asks.
+- `<leader>aa` focuses the agent's pane.
+- A new session opens in a split taking 32% of the Neovim pane.

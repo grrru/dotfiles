@@ -1,7 +1,6 @@
 -- Each tab :tcd's into its own root and scope.nvim keeps a buffer list per
--- tab by unlisting the other tabs' buffers. A plain :mksession only records
--- listed buffers, so only the active tab kept its list and on restore those
--- buffers all showed up in the first tab. Remember the buffers per root in a
+-- tab by unlisting the other tabs' buffers. :mksession only records listed
+-- buffers, which are the active tab's alone. Remember the buffers per root in a
 -- global (sessionoptions has "globals") and, after the session is sourced,
 -- give every tab the buffers of the root it was :tcd'd into.
 local ROOT_BUFFERS = "ScopeRootBuffers"
@@ -85,10 +84,8 @@ return {
       local Config = require("persistence.config")
       persistence.setup(opts)
 
-      -- The session file is named after getcwd(), which is the *active tab's*
-      -- :tcd. Quitting from the second tab saved the session under that
-      -- project, and the dashboard (global cwd) then restored a stale one.
-      -- Always key it on the global cwd.
+      -- Key the session file on the global cwd, which the dashboard restores
+      -- from. persistence names it after getcwd(), the *active tab's* :tcd.
       persistence.current = function(o)
         o = o or {}
         local cwd = vim.fn.getcwd(-1, -1)

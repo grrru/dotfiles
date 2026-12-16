@@ -504,14 +504,14 @@ return {
       -- Worktree layout: the root holds several repos and each tab :tcd's into
       -- one of them. Neovim fires DirChanged (scope=tabpage) both on :tcd and
       -- on entering a tab with a different local cwd, so this keeps the tree
-      -- root following the active tab instead of freezing at the first cwd.
+      -- root following the active tab.
       sync_root_with_cwd = true,
       respect_buf_cwd = true,
-      -- The tree follows the tab's cwd, never the other way around. When its
-      -- root changed (a hijacked directory buffer, respect_buf_cwd, <C-]>) it
-      -- ran :lcd, a new tab inherited that window-local cwd, and the tab no
-      -- longer matched the root it was :tcd'd into -- which also scrambled the
-      -- per-root buffer lists that plugins/session.lua restores.
+      -- The tree follows the tab's cwd, never the other way around. Changing
+      -- its root (a hijacked directory buffer, respect_buf_cwd, <C-]>) would
+      -- otherwise run :lcd, which a new tab inherits, so the tab would leave
+      -- the root it was :tcd'd into and the per-root buffer lists that
+      -- plugins/session.lua restores.
       actions = {
         change_dir = { enable = false },
       },

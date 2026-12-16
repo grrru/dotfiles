@@ -18,24 +18,13 @@
 //	pane-stack hook           handle the herdr event in $HERDR_PLUGIN_EVENT (event hooks)
 //	pane-stack restore        re-tag stacks from the state file after a server restart
 //
-// A stack is kept on each of its panes as display-only metadata tokens (ps_stack,
-// ps_order) from the source dotfiles.pane-stack, so a stack follows its panes when they
-// move. Terminals not shown wait in their workspace's "⧉ pane-stack" tab; herdr closes
-// that tab when it empties and the next park opens it again.
-//
-// Switching moves the incoming pane in beside the current one, then parks the current one.
-// Herdr collapses the split the parked pane leaves, so the incoming pane gets the slot's
-// exact rectangle and no other split changes. If the second move fails, both stay visible;
-// only close and drop close a pane.
-//
-// When the shown terminal exits or is closed some other way, herdr has already collapsed
-// its slot by the time the event hook runs. So every action, and every pane creation or
-// move in a workspace with a slot, saves where each slot sits (parent split, side, ratio,
-// rectangle, and the panes beside it) to $STATE_DIR/stacks.json, and the hook rebuilds the
-// slot there around the next terminal.
-//
-// Herdr also drops pane metadata when its server restarts while it restores pane ids; the
-// startup hook runs restore to re-tag the panes from the same file.
+// A stack is kept as metadata tokens (ps_stack, ps_order) on its panes, so it follows
+// them when they move; parked terminals wait in the workspace's "⧉ pane-stack" tab.
+// Switching moves the incoming pane in beside the current one and parks the current one,
+// so herdr's collapse gives the incoming pane the slot's exact rectangle. Herdr collapses
+// a slot before the exit hook runs, so every change saves where each slot sits to
+// $STATE_DIR/stacks.json; the hook rebuilds the slot from it, and restore re-tags the
+// panes after a server restart, which drops their metadata.
 //
 // The current pane is $HERDR_ACTIVE_PANE_ID (shell binding), $HERDR_PANE_ID (plugin
 // action), or the focused pane. PANE_STACK_NOTIFY=0 turns off herdr notifications.

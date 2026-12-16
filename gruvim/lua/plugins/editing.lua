@@ -87,8 +87,9 @@ return {
     opts = {},
   },
 
-  -- Matchup (replaces the bundled matchparen, whose Tree-sitter branch never
-  -- unsets its skip expression, so pairs inside strings never match)
+  -- Matchup: highlights and % jumps between matching pairs and keywords
+  -- (function/return/end), also inside strings, where the bundled matchparen
+  -- skips them
   {
     "andymass/vim-matchup",
     -- Loaded eagerly: it only wires up buffers on BufEnter, so a file opened

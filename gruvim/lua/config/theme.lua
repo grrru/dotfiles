@@ -1,19 +1,9 @@
--- Light/dark switching driven by scripts/toggle-theme.
+-- Light/dark switching driven by scripts/toggle-theme, which writes ~/.theme_mode.
+-- Neovim watches that file and applies it. The terminal's background, as detected at
+-- startup and on later answers to background queries, wins over the file's mode.
 --
--- toggle-theme is the only reader of the theme config (theme.defaults.conf and
--- the machine-local theme.conf in the dotfiles root). It resolves them into
--- ~/.theme_mode, which Neovim watches and applies as is. Colorschemes not
--- shipped by this repo can be added through git-ignored specs in
--- lua/local/plugins/.
---
--- The terminal's background, as Neovim detects it at startup, wins over the
--- file's mode, and later answers to its background queries swap the scheme.
---
--- Applying a colorscheme fires `User ThemeChanged` so plugins that bake theme
--- colors into their setup (bufferline, lazygit) can refresh themselves.
---
--- Terminal buffers running claude are told about the change too, so Claude
--- Code's `auto` theme follows it in sessions that are already running.
+-- Applying a colorscheme fires `User ThemeChanged` so plugins that bake colors into their
+-- setup (bufferline, lazygit) can refresh, and tells terminal buffers running claude.
 
 local M = {}
 

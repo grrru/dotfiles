@@ -497,25 +497,17 @@ for _, a in ipairs({
 end
 
 -- Issue trees -------------------------------------------------------------------
--- The issue-tree CLI (herdr/plugins/issue-tree) keeps the trees; here a tree opens as
--- a Rex session instead of a herdr workspace: a shell in the issue folder on the left
--- and `claude agents` in the tree's session folder on the right (65:35). The session
--- is named after the tree folder, so opening a tree again goes back to its session.
--- Everything happens on the host of the session the keys are pressed in: this Mac's
--- trees from a local session, a remote host's from a session on that host.
+-- Opens an issue-tree (herdr/plugins/issue-tree) as a Rex session named after the tree
+-- folder: a shell in the issue folder on the left and `claude agents` in the session
+-- folder on the right, as issue-tree's list --json describes. Everything runs on the host
+-- of the session the keys are pressed in.
 --   cmd+i         issue tree list, most recently worked on first
---   shift+cmd+i   new issue tree: issue, tag, repositories and session folder
---   alt+cmd+i     clean up a tree (issue-tree clean), then close its session
--- issue-tree itself only makes and cleans up trees; the session layout (right pane folder,
--- its command, the split) comes from its list --json, the same values herdr opens with.
--- On a remote host issue-tree runs the first way that works, fastest first:
---   1. over ssh through a master connection kept open at IT_SSH_CONTROL (it_sh_ssh),
---      about 0.4 s for the list; only where that connection is, such as one Mac
---   2. with rex.exec.session (it_sh_session), about 0.6 s; Rex 1.0.2 on, from any client
---   3. in a hidden terminal made by hand and read back (it_sh_remote), about 0.9 s
--- For a host behind a login that needs a person (a 2FA push, an expiring ticket), keep
--- one ssh master connection open for Rex, and add the host at the local end of an
--- ssh -L forward of its server socket over it, so neither the app nor this logs in again.
+--   shift+cmd+i   new issue tree
+--   alt+cmd+i     clean up a tree, then close its session
+-- On a remote host issue-tree runs the first way that works: over an ssh master
+-- connection at IT_SSH_CONTROL (it_sh_ssh), with rex.exec.session (it_sh_session), or in
+-- a hidden terminal read back (it_sh_remote). For a host whose login needs a person,
+-- keep one ssh master connection open and reach the host's Rex server through it.
 
 -- The layout for an issue-tree too old to put it in list --json.
 local ISSUE_TREE_RIGHT_CMD = "claude agents"

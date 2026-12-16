@@ -63,8 +63,7 @@ return {
       -- scope.nvim unlists a tab's buffers when the tab is left, which fires
       -- BufDelete, and treesitter-context detaches a buffer on BufDelete.
       -- Listing them again on return fires only BufAdd, and the plugin
-      -- reattaches only on BufReadPost/FileType, so its context never showed
-      -- again in a buffer after a tab switch. Run just its own attach handler
+      -- reattaches only on BufReadPost/FileType. Run just its own attach handler
       -- (the one BufReadPost autocmd in its group) when a buffer is relisted.
       vim.api.nvim_create_autocmd("BufAdd", {
         group = vim.api.nvim_create_augroup("gruvim_treesitter_context_attach", { clear = true }),

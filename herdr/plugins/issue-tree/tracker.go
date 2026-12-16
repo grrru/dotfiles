@@ -120,7 +120,6 @@ func trackerLines(dir string) []string {
 	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 }
 
-// repoRows 는 tracker 의 REPO 줄이다.
 func repoRows(dir string) []repoRow {
 	var rows []repoRow
 	for _, line := range trackerLines(dir) {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# 현재 탭의 패널을 tmux 에서 쓰던 프리셋대로 다시 배치한다.
+# 현재 탭의 패널을 프리셋대로 다시 배치한다.
 #
 #   pane-layout.sh even           패널을 모두 좌우로 같은 너비로 놓는다 (tmux even-horizontal)
 #   pane-layout.sh two            패널 2개를 좌우로 놓고 포커스된 패널 65%, 나머지 35%

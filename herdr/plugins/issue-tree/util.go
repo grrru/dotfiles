@@ -105,7 +105,6 @@ func run(dir string, env []string, name string, args ...string) (string, string,
 	return strings.TrimRight(stdout.String(), "\n"), stderr.String(), code
 }
 
-// git 은 git -C dir 를 실행한다.
 func git(dir string, args ...string) (string, int) {
 	out, _, code := run("", nil, "git", append([]string{"-C", dir}, args...)...)
 	return out, code

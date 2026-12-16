@@ -56,8 +56,7 @@ return {
       options = {
         -- Leave the 16-color palette of terminal buffers to Ghostty, which
         -- toggle-theme switches too. A palette set here is fixed into each
-        -- terminal (lazygit) when it opens, so its diff colors stayed nightfox
-        -- after switching back to light.
+        -- terminal (lazygit) when it opens and does not follow a toggle.
         terminal_colors = false,
         styles = {
           comments = "NONE",
