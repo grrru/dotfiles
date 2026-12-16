@@ -1,27 +1,27 @@
 # 설치: ./install.sh (빌드 후 링크) · 빌드만: ./install.sh --build
 id = "dotfiles.issue-tree"
 name = "Issue Tree"
-version = "0.4.0"
+version = "0.5.0"
 min_herdr_version = "0.9.5"
 description = "이슈 tree(이슈 폴더 + 레포별 worktree)를 popup 에서 고르고, 만들고, 정리한다"
 platforms = ["linux", "macos"]
 
 [[startup]]
-command = ["./issue-tree", "restore-tags"]
+command = ["./issue-tree", "herdr", "restore-tags"]
 
 [[events]]
 on = "workspace.closed"
-command = ["./issue-tree", "sync-tags"]
+command = ["./issue-tree", "herdr", "sync-tags"]
 
 [[actions]]
 id = "pick"
 title = "Issue tree: 목록"
-command = ["./issue-tree", "pick"]
+command = ["./issue-tree", "herdr", "pick"]
 
 [[actions]]
 id = "new"
 title = "Issue tree: 새 tree"
-command = ["./issue-tree", "new"]
+command = ["./issue-tree", "herdr", "new"]
 
 [[panes]]
 id = "picker"
@@ -29,7 +29,7 @@ title = "이슈 tree"
 placement = "popup"
 width = "80%"
 height = "70%"
-command = ["./issue-tree", "picker"]
+command = ["./issue-tree", "herdr", "picker"]
 
 [[panes]]
 id = "creator"
@@ -37,4 +37,4 @@ title = "새 이슈 tree"
 placement = "popup"
 width = "80%"
 height = "70%"
-command = ["./issue-tree", "creator"]
+command = ["./issue-tree", "herdr", "creator"]

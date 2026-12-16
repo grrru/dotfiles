@@ -14,9 +14,9 @@ the target user's home directory.
 | `common.sh` | Portable PATH helpers, aliases, and defaults shared by Bash and Zsh |
 | `ghostty/` | Ghostty configuration, linked when Ghostty is installed |
 | `herdr/` | herdr configuration and pane layout presets, linked into `~/.config/herdr` when herdr is installed |
-| `herdr/plugins/issue-tree/` | herdr plugin for issue worktrees across repositories ([README](herdr/plugins/issue-tree/README.md)) |
+| `herdr/plugins/issue-tree/` | `issue-tree` CLI for issue worktrees across repositories; `issue-tree herdr` and the herdr plugin open them as workspaces, `rex/init.lua` as Rex sessions ([README](herdr/plugins/issue-tree/README.md)) |
 | `herdr/plugins/pane-stack/` | herdr plugin that stacks several terminals in one pane slot and shows one at a time ([README](herdr/plugins/pane-stack/README.md)) |
-| `rex/` | Rex `init.lua` with pane layout presets (command palette, "Layout: …"), linked to `~/.config/rex/init.lua` when Rex is installed |
+| `rex/` | Rex `init.lua` with pane layout presets (command palette, "Layout: …"), pane stacks, and issue trees, linked to `~/.config/rex/init.lua` when Rex is installed |
 | `claude/` | Claude Code keybindings, linked to `~/.claude/keybindings.json` |
 | `macos/` | macOS LaunchAgents, copied into `~/Library/LaunchAgents` on macOS; Korean input setup ([README](macos/README.md)) |
 | `scripts/` | Standalone commands, added to `PATH` by `common.sh` |

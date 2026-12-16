@@ -505,6 +505,9 @@ end
 -- trees from a local session, a remote host's from a session on that host.
 --   cmd+i         issue tree list, most recently worked on first
 --   shift+cmd+i   new issue tree: issue, tag, repositories and session folder
+--   alt+cmd+i     clean up a tree (issue-tree clean), then close its session
+-- issue-tree itself only makes and cleans up trees; the session layout (right pane folder,
+-- its command, the split) comes from its list --json, the same values herdr opens with.
 -- On a remote host issue-tree runs the first way that works, fastest first:
 --   1. over ssh through a master connection kept open at IT_SSH_CONTROL (it_sh_ssh),
 --      about 0.4 s for the list; only where that connection is, such as one Mac
@@ -514,6 +517,7 @@ end
 -- one ssh master connection open for Rex, and add the host at the local end of an
 -- ssh -L forward of its server socket over it, so neither the app nor this logs in again.
 
+-- The layout for an issue-tree too old to put it in list --json.
 local ISSUE_TREE_RIGHT_CMD = "claude agents"
 local ISSUE_TREE_RATIO = 0.65
 -- ssh ControlPath of the master connection to a host, by its Rex host label, which is
@@ -761,19 +765,21 @@ local function it_open(ctx, host, tree)
 	end
 	if not sid then
 		local shell = "com.superlogical.terminal.shell"
+		local right_cmd = tree.right_cmd or ISSUE_TREE_RIGHT_CMD
+		-- Typed into a shell, as herdr's `pane run` does, so the shell stays when the program
+		-- exits. An empty right_cmd leaves just the shell.
+		local right = { cwd = tree.session_cwd or tree.dir }
+		if right_cmd ~= "" then
+			right.initial_input = right_cmd .. "\n"
+		end
 		sid = it_call(host, "session.create", {
 			label = tree.name,
 			initial_windows = {
 				{
 					layout = rex.layout.horizontal(
-						ISSUE_TREE_RATIO,
+						tonumber(tree.ratio) or ISSUE_TREE_RATIO,
 						rex.layout.block({ flavor = shell, options = { cwd = tree.dir } }),
-						-- Typed into a shell, as herdr's `pane run` does, so the shell stays
-						-- when the program exits.
-						rex.layout.block({
-							flavor = shell,
-							options = { cwd = tree.session_cwd or tree.dir, initial_input = ISSUE_TREE_RIGHT_CMD .. "\n" },
-						})
+						rex.layout.block({ flavor = shell, options = right })
 					),
 				},
 			},
@@ -792,25 +798,31 @@ local function it_open(ctx, host, tree)
 	end
 end
 
+-- The trees as pick items, most recently worked on first; one note item when there are none.
+local function it_tree_items(trees, host)
+	local items = {}
+	for _, t in ipairs(trees) do
+		items[#items + 1] = {
+			id = t.name,
+			title = ("#%s  %s"):format(t.num or "?", t.tag ~= "" and t.tag or t.name),
+			subtitle = it_repos(t),
+			detail = it_ago(t.latest),
+			icon = "branch",
+		}
+	end
+	if #items == 0 then
+		items[1] = { id = "none", title = "No issue trees on " .. it_where(host), subtitle = "shift+cmd+i makes one" }
+	end
+	return items
+end
+
 rex.action({
 	name = "issue_tree_pick",
 	title = "Issue Trees…",
 	run = function(ctx)
 		local host = it_host(ctx)
 		local trees = it_trees(ctx, host)
-		local items = {}
-		for _, t in ipairs(trees) do
-			items[#items + 1] = {
-				id = t.name,
-				title = ("#%s  %s"):format(t.num or "?", t.tag ~= "" and t.tag or t.name),
-				subtitle = it_repos(t),
-				detail = it_ago(t.latest),
-				icon = "branch",
-			}
-		end
-		if #items == 0 then
-			items[1] = { id = "none", title = "No issue trees on " .. it_where(host), subtitle = "shift+cmd+i makes one" }
-		end
+		local items = it_tree_items(trees, host)
 		local choice = rex.ui.pick({ title = "Issue trees on " .. it_where(host), placeholder = "Open a tree", items = items })
 		for _, t in ipairs(trees) do
 			if t.name == choice then
@@ -852,6 +864,8 @@ rex.action({
 			return
 		end
 
+		-- --no-open is for an issue-tree from before setup stopped opening a herdr workspace
+		-- by itself; a newer one takes it and does nothing.
 		local cmd = { "issue-tree setup", sh_quote(issue), "--tag", sh_quote(tag), "--session", sh_quote(place), "--no-open" }
 		for _, r in ipairs(repos) do
 			cmd[#cmd + 1] = "--repo " .. sh_quote(r)
@@ -868,5 +882,94 @@ rex.action({
 	end,
 })
 
+-- issue-tree clean's plans for keeping and for deleting the remote branch, from one run.
+local IT_PLAN_SEP = "@@issue_tree_plan@@"
+local function it_clean_plans(ctx, host, name)
+	local q = sh_quote(name)
+	local out = it_sh(ctx, host, ("issue-tree clean %s --dry-run --json --remote keep && echo %s && issue-tree clean %s --dry-run --json --remote delete"):format(q, IT_PLAN_SEP, q))
+	local at = out:find(IT_PLAN_SEP, 1, true)
+	local keep = at and rex.json.decode(out:sub(1, at - 1))
+	local delete = at and rex.json.decode(out:sub(at + #IT_PLAN_SEP))
+	if not keep or not delete then
+		error(it_where(host) .. ": couldn't read the cleanup plan: " .. out:sub(1, 200))
+	end
+	return keep, delete
+end
+
+local function it_plan_note(plan)
+	if #(plan.warnings or {}) == 0 then
+		return "Nothing is lost"
+	end
+	return "⚠ " .. table.concat(plan.warnings, " · ")
+end
+
+-- Closes the tree's session on its host, when there is one.
+local function it_close_session(host, name)
+	for _, s in ipairs(it_call(host, "session.list", {}).sessions or {}) do
+		if s.label == name then
+			it_call(host, "session.destroy", { session_id = s.session_id })
+		end
+	end
+end
+
+rex.action({
+	name = "issue_tree_clean",
+	title = "Clean Up Issue Tree…",
+	run = function(ctx)
+		local host = it_host(ctx)
+		local trees = it_trees(ctx, host)
+		local name = rex.ui.pick({
+			title = "Clean up an issue tree on " .. it_where(host),
+			placeholder = "Remove its worktrees, branches, folder and Claude sessions",
+			items = it_tree_items(trees, host),
+		})
+		if not name or name == "none" then
+			return
+		end
+
+		local keep, delete = it_clean_plans(ctx, host, name)
+		local summary = ("%d worktrees · %d Claude sessions · its session closes"):format(#(keep.worktrees or {}), #(keep.sessions or {}))
+		local mode = rex.ui.pick({
+			title = "Clean up " .. name,
+			placeholder = summary,
+			items = {
+				{ id = "delete", title = "Clean up, deleting origin/" .. (delete.branch or "?"), subtitle = it_plan_note(delete), icon = "trash" },
+				{ id = "keep", title = "Clean up, keeping the remote branch", subtitle = it_plan_note(keep), icon = "trash" },
+				{ id = "cancel", title = "Cancel" },
+			},
+		})
+		if mode ~= "delete" and mode ~= "keep" then
+			return
+		end
+		-- As issue-tree asks for y: always when deleting the remote branch, otherwise only
+		-- when something is lost. Cancel comes first, so a stray return changes nothing.
+		local plan = mode == "delete" and delete or keep
+		if plan.confirm then
+			local lines = {}
+			for _, w in ipairs(plan.warnings or {}) do
+				lines[#lines + 1] = w
+			end
+			if mode == "delete" then
+				lines[#lines + 1] = "deletes origin/" .. (plan.branch or "?")
+			end
+			local sure = rex.ui.pick({
+				title = "Clean up " .. name .. "? This can't be undone",
+				placeholder = table.concat(lines, " · "),
+				items = {
+					{ id = "no", title = "Cancel" },
+					{ id = "yes", title = "Clean up " .. name, subtitle = table.concat(lines, " · "), icon = "trash" },
+				},
+			})
+			if sure ~= "yes" then
+				return
+			end
+		end
+
+		it_sh(ctx, host, ("issue-tree clean %s --remote %s --yes"):format(sh_quote(name), mode))
+		it_close_session(host, name)
+	end,
+})
+
 rex.bind("cmd+i", "issue_tree_pick")
 rex.bind("shift+cmd+i", "issue_tree_new")
+rex.bind("alt+cmd+i", "issue_tree_clean")

@@ -185,7 +185,8 @@ func TestListShowJSON(t *testing.T) {
 		t.Fatal(rc)
 	}
 	out := capture(t, func() { runCLI("list", []string{"--json"}) })
-	if !strings.Contains(out, `"name": "76-l"`) || !strings.Contains(out, `"workspace": null`) {
+	if !strings.Contains(out, `"name": "76-l"`) || strings.Contains(out, `"workspace"`) ||
+		!strings.Contains(out, `"right_cmd": "claude agents"`) || !strings.Contains(out, `"ratio": "0.65"`) {
 		t.Errorf("list --json = %s", out)
 	}
 	out = capture(t, func() { runCLI("show", []string{"76-l", "--json"}) })
@@ -293,6 +294,7 @@ func TestCleanWorkspace(t *testing.T) {
 		if cs == nil {
 			t.Fatal(why)
 		}
+		cs.scanWorkspace()
 		return cs
 	}
 
@@ -319,14 +321,14 @@ func TestCleanWorkspace(t *testing.T) {
 	os.Setenv("HERDR_PANE_ID", "w2:p1")
 	defer os.Unsetenv("HERDR_PANE_ID")
 	herdrStub(t, pane("w2:p1", "w2", dir), `{"workspace_id":"w2"}`)
-	if out := capture(t, func() { runCLI("clean", []string{"81", "--dry-run"}) }); !strings.Contains(out, "호출한 패널도 닫힘") {
+	if out := capture(t, func() { runCLI("herdr", []string{"clean", "81", "--dry-run"}) }); !strings.Contains(out, "호출한 패널도 닫힘") {
 		t.Errorf("호출한 패널 = %s", out)
 	}
 	os.Unsetenv("HERDR_PANE_ID")
 
 	// 정리하면 맨 끝에 워크스페이스를 닫고, --keep-workspace 면 닫지 않는다.
 	stub := herdrStub(t, pane("w1:p1", "w1", dir), `{"workspace_id":"w1","tokens":{"issue_tree":"`+id+`"}}`)
-	if rc := runCLI("clean", []string{"81", "--remote", "keep"}); rc != 0 {
+	if rc := runCLI("herdr", []string{"clean", "81", "--remote", "keep"}); rc != 0 {
 		t.Fatalf("clean = %d", rc)
 	}
 	calls, _ := os.ReadFile(filepath.Join(stub, "calls"))
@@ -335,7 +337,7 @@ func TestCleanWorkspace(t *testing.T) {
 	}
 	dir, id = setup("82")
 	stub = herdrStub(t, pane("w1:p1", "w1", dir), `{"workspace_id":"w1","tokens":{"issue_tree":"`+id+`"}}`)
-	if rc := runCLI("clean", []string{"82", "--remote", "keep", "--keep-workspace"}); rc != 0 {
+	if rc := runCLI("herdr", []string{"clean", "82", "--remote", "keep", "--keep-workspace"}); rc != 0 {
 		t.Fatalf("clean --keep-workspace = %d", rc)
 	}
 	if calls, _ := os.ReadFile(filepath.Join(stub, "calls")); strings.Contains(string(calls), "workspace close") {
@@ -478,5 +480,66 @@ func TestSetupExistingTree(t *testing.T) {
 	}
 	if rc := runCLI("setup", []string{"87", "--tag", "", "--repo", "a-ex", "--no-open"}); rc != 0 || !hasTracker(filepath.Join(worktreeDir, "87")) {
 		t.Errorf("--tag \"\" = %d", rc)
+	}
+}
+
+// 맨 위 명령은 tree 만 다루고 herdr 를 부르지 않는다. 워크스페이스는 issue-tree herdr 만 찾는다.
+func TestCoreSkipsHerdr(t *testing.T) {
+	noTTYStdin(t)
+	newRepo(t, "alpha-core")
+	stub := herdrStub(t, "", `{"workspace_id":"w9","label":"W"}`)
+	calls := func() string {
+		data, _ := os.ReadFile(filepath.Join(stub, "calls"))
+		return strings.TrimSpace(string(data))
+	}
+	// --no-open 없이도 열지 않는다.
+	if rc := runCLI("setup", []string{"186", "--repo", "alpha-core"}); rc != 0 {
+		t.Fatalf("setup = %d", rc)
+	}
+	dir := filepath.Join(worktreeDir, "186")
+	capture(t, func() {
+		runCLI("list", []string{"--json"})
+		runCLI("show", []string{"186"})
+		runCLI("session", []string{"186", "issue"})
+		runCLI("clean", []string{"186", "--dry-run", "--json"})
+	})
+	if c := calls(); c != "" {
+		t.Errorf("맨 위 명령이 herdr 를 부름: %s", c)
+	}
+	if out := capture(t, func() { runCLI("clean", []string{"186", "--dry-run"}) }); strings.Contains(out, "워크스페이스") {
+		t.Errorf("clean --dry-run 에 워크스페이스 = %s", out)
+	}
+	if rc := runCLI("setup", []string{"186", "--here", "w9:p1"}); rc != exitUsage {
+		t.Errorf("setup --here = %d, herdr setup 에만 있음", rc)
+	}
+
+	// herdr list 는 경로 기준 워크스페이스를 찾는다.
+	stub = herdrStub(t, `{"pane_id":"w9:p1","workspace_id":"w9","cwd":"`+dir+`"}`, `{"workspace_id":"w9","label":"W"}`)
+	if out := capture(t, func() { runCLI("herdr", []string{"list", "--json"}) }); !strings.Contains(out, `"how": "cwd"`) {
+		t.Errorf("herdr list --json = %s", out)
+	}
+	if calls() == "" {
+		t.Error("herdr list 가 herdr 를 안 부름")
+	}
+	// herdrMode 는 다음 명령으로 이어지지 않는다.
+	if out := capture(t, func() { runCLI("list", []string{"--json"}) }); strings.Contains(out, `"workspace"`) {
+		t.Errorf("herdr 다음 list --json = %s", out)
+	}
+}
+
+// 설정 파일은 herdr 밖에서도 $ISSUE_TREE_CONFIG (기본 ~/.config/issue-tree/config.sh) 에서 읽는다.
+func TestCommonConfigFile(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.sh")
+	os.WriteFile(cfg, []byte("ISSUE_TREE_RATIO=0.5\nISSUE_TREE_RIGHT_CMD=''\n"), 0o644)
+	os.Setenv("ISSUE_TREE_CONFIG", cfg)
+	t.Cleanup(func() { os.Unsetenv("ISSUE_TREE_CONFIG"); loadConfig() })
+	loadConfig()
+	if ratio != "0.5" || rightCmd != "" || configFile != cfg {
+		t.Errorf("ratio=%q rightCmd=%q configFile=%q", ratio, rightCmd, configFile)
+	}
+	os.Unsetenv("ISSUE_TREE_CONFIG")
+	loadConfig()
+	if want := filepath.Join(homeDir, ".config", "issue-tree", "config.sh"); configFile != want || ratio != "0.65" {
+		t.Errorf("기본 configFile=%q ratio=%q", configFile, ratio)
 	}
 }

@@ -37,16 +37,21 @@ func codeErr(rc int) error {
 	return &exitError{code: rc}
 }
 
-const rootLong = `Create, open, and clean up issue trees. An issue tree is a folder under $WORKTREE with a
-worktree of the issue branch for each repository involved. The herdr popups (list C-a i,
-new tree C-a I) run the same operations.
+const rootLong = `Create and clean up issue trees. An issue tree is a folder under $WORKTREE with a
+worktree of the issue branch for each repository involved.
+
+These commands only handle trees. Opening one is up to what shows it: issue-tree herdr
+opens herdr workspaces and runs the herdr popups (list C-a i, new tree C-a I), and Rex's
+Issue Trees actions (rex/init.lua) open Rex sessions. Both take the layout from list --json
+(session_cwd, right_cmd, ratio).
 
 <tree> is one of:
   path          an issue folder, starting with / or ~
   folder name   a folder right under $WORKTREE, such as 42 or 42-auth
   issue         42, #42, or an issue link; add --tag unless the issue has only one tree
 
-Settings come from the environment, and inside herdr also from KEY=VALUE lines in
+Settings come from the environment, then KEY=VALUE lines in $ISSUE_TREE_CONFIG or else
+"${XDG_CONFIG_HOME:-~/.config}/issue-tree/config.sh", and inside herdr last from
 "$(herdr plugin config-dir dotfiles.issue-tree)/config.sh":
   WORKTREE, WORKSPACE    issue folders, and repositories one level below
   ISSUE_TREE_RIGHT_CMD   right pane command; empty opens a shell (default "claude agents")
@@ -61,6 +66,7 @@ Requires git, and fzf 0.58+ for the popups.`
 
 // execute 는 명령을 실행하고 종료 코드를 돌려준다. exitError 가 아닌 오류는 cobra 와 pflag 가 낸 사용법 오류다.
 func execute(args []string) int {
+	herdrMode = false // `issue-tree herdr …` 이면 그 명령이 켠다
 	root := newRootCmd()
 	root.SetArgs(args)
 	cmd, err := root.ExecuteC()
@@ -92,27 +98,18 @@ func newRootCmd() *cobra.Command {
 			return &exitError{code: exitUsage}
 		},
 	}
-	root.AddGroup(&cobra.Group{ID: "tree", Title: "Tree commands:"}, &cobra.Group{ID: "popup", Title: "Popup commands:"})
-	for _, c := range []*cobra.Command{listCmd(), showCmd(), openCmd(), setupCmd(), issueCmd(), sessionCmd(), cleanCmd()} {
+	root.AddGroup(&cobra.Group{ID: "tree", Title: "Tree commands:"}, &cobra.Group{ID: "front", Title: "Opening trees:"})
+	for _, c := range []*cobra.Command{listCmd(false), showCmd(false), setupCmd(false), issueCmd(), sessionCmd(), cleanCmd(false)} {
 		c.GroupID = "tree"
 		root.AddCommand(c)
 	}
-	for _, c := range []*cobra.Command{
-		{Use: "pick", Short: "Open the issue tree list popup", Args: cobra.NoArgs,
-			RunE: func(*cobra.Command, []string) error { return codeErr(openPluginPane("picker")) }},
-		{Use: "new", Short: "Open the new issue tree popup", Args: cobra.NoArgs,
-			RunE: func(*cobra.Command, []string) error { return codeErr(openPluginPane("creator")) }},
-	} {
-		c.GroupID = "popup"
-		root.AddCommand(c)
-	}
+	h := herdrCmd()
+	h.GroupID = "front"
+	root.AddCommand(h)
+	root.AddCommand(legacyHerdrCmds()...)
 
-	// popup 본체, herdr hook, fzf 콜백. fzf 가 넘기는 입력은 - 로 시작할 수 있어서 옵션으로 해석하지 않는다.
+	// fzf 콜백. fzf 가 넘기는 입력은 - 로 시작할 수 있어서 옵션으로 해석하지 않는다.
 	root.AddCommand(
-		internalCmd("picker", 0, func([]string) int { return popup(cmdPicker) }),
-		internalCmd("creator", 0, func([]string) int { return popup(cmdCreator) }),
-		internalCmd("restore-tags", 0, func([]string) int { return cmdRestoreTags() }),
-		internalCmd("sync-tags", 0, func([]string) int { saveTags(); return 0 }),
 		internalCmd("issue-preview", 1, func(a []string) int { return cmdIssuePreview(a[0], arg(a, 1)) }),
 		internalCmd("form-items", 1, func(a []string) int { return cmdFormItems(a[0]) }),
 		internalCmd("form-event", 2, func(a []string) int { return cmdFormEvent(a[0], a[1], arg(a, 2), arg(a, 3)) }),

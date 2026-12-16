@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 // herdrJSON 은 herdr 명령을 실행해 JSON 응답을 v 에 읽는다.
@@ -367,4 +369,110 @@ func attachHere(dir, pane string) (string, string, error) {
 func openPluginPane(entry string) int {
 	_, _, code := run("", nil, herdrBin, "plugin", "pane", "open", "--plugin", pluginID, "--entrypoint", entry, "--focus")
 	return code
+}
+
+const herdrLong = `Open trees as herdr workspaces. The tree commands (list, show, setup, clean) do the same
+as at the top level, and also find, open, or close the tree's workspace: setup opens it
+after making the tree, clean closes it last. A workspace is the tree's when it carries the
+tree's token, or else when its panes are inside the issue folder.
+
+The herdr plugin runs these: C-a i is pick, C-a I is new.`
+
+// herdrCmd 는 herdr 쪽 명령이다. 이 아래에서만 herdrMode 가 켜져 워크스페이스를 찾고 열고 닫는다.
+func herdrCmd() *cobra.Command {
+	h := &cobra.Command{
+		Use:   "herdr",
+		Short: "Open trees as herdr workspaces, and the herdr popups",
+		Long:  herdrLong,
+		Args:  cobra.NoArgs,
+		PersistentPreRun: func(*cobra.Command, []string) {
+			herdrMode = true
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.Help()
+			return &exitError{code: exitUsage}
+		},
+	}
+	h.AddGroup(&cobra.Group{ID: "tree", Title: "Tree commands:"}, &cobra.Group{ID: "popup", Title: "Popup commands:"})
+	for _, c := range []*cobra.Command{listCmd(true), showCmd(true), openCmd(), setupCmd(true), cleanCmd(true)} {
+		c.GroupID = "tree"
+		h.AddCommand(c)
+	}
+	for _, c := range popupCmds() {
+		c.GroupID = "popup"
+		h.AddCommand(c)
+	}
+	h.AddCommand(herdrHookCmds()...)
+	return h
+}
+
+// popupCmds 는 herdr 플러그인 패널로 popup 을 여는 pick·new 다.
+func popupCmds() []*cobra.Command {
+	return []*cobra.Command{
+		{Use: "pick", Short: "Open the issue tree list popup", Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error { return codeErr(openPluginPane("picker")) }},
+		{Use: "new", Short: "Open the new issue tree popup", Args: cobra.NoArgs,
+			RunE: func(*cobra.Command, []string) error { return codeErr(openPluginPane("creator")) }},
+	}
+}
+
+// herdrHookCmds 는 popup 본체와 herdr 플러그인 hook 이다.
+func herdrHookCmds() []*cobra.Command {
+	return []*cobra.Command{
+		internalCmd("picker", 0, func([]string) int { return popup(cmdPicker) }),
+		internalCmd("creator", 0, func([]string) int { return popup(cmdCreator) }),
+		internalCmd("restore-tags", 0, func([]string) int { return cmdRestoreTags() }),
+		internalCmd("sync-tags", 0, func([]string) int { saveTags(); return 0 }),
+	}
+}
+
+// legacyHerdrCmds 는 예전 manifest 가 부르던 맨 위의 pick·new·picker·creator·restore-tags·sync-tags 다.
+// 플러그인을 다시 설치하기 전의 herdr 서버가 부를 수 있어서 숨겨서 남긴다.
+func legacyHerdrCmds() []*cobra.Command {
+	cmds := append(popupCmds(), herdrHookCmds()...)
+	for _, c := range cmds {
+		c.Hidden = true
+		c.GroupID = ""
+		c.PersistentPreRun = func(*cobra.Command, []string) { herdrMode = true }
+	}
+	return cmds
+}
+
+func openCmd() *cobra.Command {
+	var tag, here, pane string
+	cmd := &cobra.Command{
+		Use:   "open <tree>",
+		Short: "Switch to the tree's workspace, creating it if needed",
+		Example: `  issue-tree herdr open 42-auth
+  issue-tree herdr open 42 --tag auth --here "$HERDR_PANE_ID"`,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeTree,
+		RunE: func(_ *cobra.Command, args []string) error {
+			if err := needEnv(); err != nil {
+				return err
+			}
+			dir, err := treeArg(args[0], tag)
+			if err != nil {
+				return err
+			}
+			var ws, p string
+			if here != "" {
+				ws, p, err = attachHere(dir, here)
+			} else {
+				ws, p, err = openTree(dir, pane)
+			}
+			if err != nil {
+				return &exitError{exitFail, err.Error()}
+			}
+			printWorkspace(ws, p)
+			return nil
+		},
+	}
+	addTreeFlags(cmd, &tag)
+	cmd.Flags().StringVar(&here, "here", "", "turn this pane's workspace into the tree's workspace")
+	cmd.Flags().StringVar(&pane, "pane", "", "move this pane into the tree's workspace")
+	cmd.MarkFlagsMutuallyExclusive("here", "pane")
+	cmd.RegisterFlagCompletionFunc("here", completePanes)
+	cmd.RegisterFlagCompletionFunc("pane", completePanes)
+	return cmd
 }

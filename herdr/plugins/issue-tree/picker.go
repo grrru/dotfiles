@@ -121,7 +121,7 @@ func cmdPicker() int {
 			"--gap", "--no-sort",
 			"--input-label= ↵ 열기 · ^O 새 tree · ^R 레포 추가 · ^E 이슈 · ^S 세션 · ^X 정리 ", "--input-label-pos=-2",
 			"--list-label=" + label, "--list-label-pos=2",
-			"--preview=ISSUE_TREE_COLOR=1 " + selfCmd + " show {1}",
+			"--preview=ISSUE_TREE_COLOR=1 " + selfCmd + " herdr show {1}",
 			"--preview-window=right,55%,<60(down,50%)", "--preview-label= 상세 ", "--preview-label-pos=2",
 		}
 		out, rc := fz(treeItems(), flashEnv, append(args, flashArgs...)...)
@@ -266,6 +266,24 @@ func otherEntries(dir string, tracked map[string]bool) []string {
 	return append(plain, dot...)
 }
 
+// printWorkspaceLine 은 herdr 목록 상세의 워크스페이스 줄이다.
+func printWorkspaceLine(dir string) {
+	ws, how, ok := workspaceFor(dir)
+	if !ok {
+		fmt.Printf("%s○ 워크스페이스 없음 · ↵ 새로 열기%s\n", MUTED, RESET)
+		return
+	}
+	label := workspaceLabel(ws)
+	if label == "" {
+		label = ws
+	}
+	extra := ""
+	if how == "cwd" {
+		extra = " · 경로 기준"
+	}
+	fmt.Printf("%s●%s 워크스페이스 %s%s%s %s· ↵ 전환%s%s\n", GREEN, RESET, BOLD, label, RESET, MUTED, extra, RESET)
+}
+
 // printShow 는 show 와 목록 상세다. 무엇을 여는지(번호·태그·워크스페이스·브랜치) → 레포별 상태 한 줄 →
 // 마지막 커밋 → 바뀐 파일 → 이슈 폴더의 다른 항목 → 경로 순으로, 위에 둘수록 고를 때 먼저 보는 정보다.
 func printShow(dir string) {
@@ -276,18 +294,8 @@ func printShow(dir string) {
 		tagText = MUTED + "태그 없음"
 	}
 	fmt.Printf("%s#%s%s  %s%s%s%s\n", BLUE+BOLD, treeNum(dir), RESET, BOLD, tagText, RESET, issueRepoNote(trackerGet(dir, "ISSUE_REPO")))
-	if ws, how, ok := workspaceFor(dir); ok {
-		label := workspaceLabel(ws)
-		if label == "" {
-			label = ws
-		}
-		extra := ""
-		if how == "cwd" {
-			extra = " · 경로 기준"
-		}
-		fmt.Printf("%s●%s 워크스페이스 %s%s%s %s· ↵ 전환%s%s\n", GREEN, RESET, BOLD, label, RESET, MUTED, extra, RESET)
-	} else {
-		fmt.Printf("%s○ 워크스페이스 없음 · ↵ 새로 열기%s\n", MUTED, RESET)
+	if herdrMode {
+		printWorkspaceLine(dir)
 	}
 	fmt.Printf("%s%s%s\n", MUTED, branch, RESET)
 	rows := repoRows(dir)

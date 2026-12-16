@@ -23,6 +23,12 @@ var (
 	stateDir     string
 	homeDir      string
 
+	configFile string // 어디서 부르든 읽는 설정 파일
+
+	// herdrMode 는 `issue-tree herdr …` 로 불렸는지다. 그때만 워크스페이스를 찾고 열고 닫는다. 나머지
+	// 명령은 tree(폴더·worktree·tracker)만 다루고, 여는 일은 herdr 나 Rex 같은 쪽이 맡는다.
+	herdrMode bool
+
 	mutedHex, lineHex string
 
 	RESET, BOLD, MUTED, RED, GREEN, YELLOW, BLUE string
@@ -41,7 +47,9 @@ func envOr(name, def string) string {
 	return def
 }
 
-// loadConfig 는 환경 변수를 읽고 "$HERDR_PLUGIN_CONFIG_DIR/config.sh" 의 KEY=VALUE 줄로 덮어쓴다.
+// loadConfig 는 환경 변수를 읽고, 설정 파일 configFile 과 herdr 가 띄웠으면 "$HERDR_PLUGIN_CONFIG_DIR/config.sh"
+// 의 KEY=VALUE 줄로 차례로 덮어쓴다. configFile 은 $ISSUE_TREE_CONFIG, 없으면
+// "${XDG_CONFIG_HOME:-~/.config}/issue-tree/config.sh" 라서 herdr 밖(Rex, 그냥 셸)에서도 읽힌다.
 // ISSUE_TREE_RIGHT_CMD 는 빈 값(셸만 연다)과 지정하지 않음(기본 "claude agents")을 구분한다.
 func loadConfig() {
 	homeDir, _ = os.UserHomeDir()
@@ -65,6 +73,15 @@ func loadConfig() {
 	ratio = envOr("ISSUE_TREE_RATIO", "0.65")
 	worktreeDir = os.Getenv("WORKTREE")
 	workspaceDir = os.Getenv("WORKSPACE")
+	configFile = os.Getenv("ISSUE_TREE_CONFIG")
+	if configFile == "" {
+		base := os.Getenv("XDG_CONFIG_HOME")
+		if base == "" {
+			base = filepath.Join(homeDir, ".config")
+		}
+		configFile = filepath.Join(base, "issue-tree", "config.sh")
+	}
+	applyConfigFile(configFile)
 	if dir := os.Getenv("HERDR_PLUGIN_CONFIG_DIR"); dir != "" {
 		applyConfigFile(filepath.Join(dir, "config.sh"))
 	}
@@ -188,11 +205,11 @@ func envProblem() string {
 		if fi, err := os.Stat(kv[1]); kv[1] != "" && err == nil && fi.IsDir() {
 			continue
 		}
-		cfgDir := os.Getenv("HERDR_PLUGIN_CONFIG_DIR")
-		if cfgDir == "" {
-			cfgDir = "<plugin config-dir>"
+		where := tilde(configFile)
+		if dir := os.Getenv("HERDR_PLUGIN_CONFIG_DIR"); dir != "" {
+			where += " 이나 " + tilde(filepath.Join(dir, "config.sh"))
 		}
-		return fmt.Sprintf("%s 가 폴더 아님 · '%s'\n설정 · herdr 서버 환경이나 %s/config.sh", kv[0], kv[1], cfgDir)
+		return fmt.Sprintf("%s 가 폴더 아님 · '%s'\n설정 · 환경 변수나 %s", kv[0], kv[1], where)
 	}
 	return ""
 }

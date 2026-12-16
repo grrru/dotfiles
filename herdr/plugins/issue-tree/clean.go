@@ -74,8 +74,10 @@ type cleanPlan struct {
 	repos                       []string
 	dirty, lostKeep, lostDelete int
 
-	// 워크스페이스. wsHow 는 찾은 방법(tag | cwd), outPane·outCwd 는 닫지 않게 한 이슈 폴더 밖 패널,
+	// 워크스페이스. herdr 쪽(herdr clean, 목록 ^X)만 scanWorkspace 로 찾아 wsScanned 가 true 다.
+	// wsHow 는 찾은 방법(tag | cwd), outPane·outCwd 는 닫지 않게 한 이슈 폴더 밖 패널,
 	// callerIn 은 $HERDR_PANE_ID 패널이 그 워크스페이스에 있는지다.
+	wsScanned          bool
 	ws, wsLabel, wsHow string
 	wsClose            bool
 	outPane, outCwd    string
@@ -153,9 +155,15 @@ func cleanScan(dir string) (*cleanPlan, string) {
 	}
 
 	cs.sessions = bgSessions(dir)
+	return cs, ""
+}
 
-	// 워크스페이스: 토큰이 붙은 워크스페이스는 그 tree 의 것이라 닫는다. 경로로 추정한 워크스페이스는
-	// 패널이 모두 이슈 폴더나 tracker 레포 main 체크아웃 안에 있을 때만 닫는다.
+// scanWorkspace 는 tree 의 herdr 워크스페이스와 닫을지를 계획에 더한다. 토큰이 붙은 워크스페이스는 그 tree
+// 의 것이라 닫는다. 경로로 추정한 워크스페이스는 패널이 모두 이슈 폴더나 tracker 레포 main 체크아웃 안에
+// 있을 때만 닫는다.
+func (cs *cleanPlan) scanWorkspace() {
+	cs.wsScanned = true
+	dir := cs.dir
 	if ws, how, ok := workspaceFor(dir); ok {
 		cs.ws, cs.wsLabel, cs.wsHow, cs.wsClose = ws, workspaceLabel(ws), how, true
 		for _, p := range wsState.panes {
@@ -183,7 +191,6 @@ func cleanScan(dir string) (*cleanPlan, string) {
 			}
 		}
 	}
-	return cs, ""
 }
 
 // wsDecision 은 워크스페이스를 닫는지와 그 까닭이다. keep 은 --keep-workspace 다.
@@ -325,6 +332,25 @@ func printCleanPlan(w io.Writer, cs *cleanPlan, mode string, keepWS bool) {
 		}
 	}
 
+	if cs.wsScanned {
+		printCleanWorkspace(w, cs, keepWS)
+	}
+
+	if len(cs.sessions) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintf(w, "%sClaude 백그라운드 세션%s\n", MUTED, RESET)
+		for _, s := range cs.sessions {
+			busy := ""
+			if s.State == "working" {
+				busy = fmt.Sprintf("  %s작업 중%s", YELLOW, RESET)
+			}
+			fmt.Fprintf(w, "  %s %s 제거 %s· %s%s%s\n", FAIL, s.label(), MUTED, s.ID, RESET, busy)
+		}
+	}
+}
+
+// printCleanWorkspace 는 정리 계획의 워크스페이스 부분이다.
+func printCleanWorkspace(w io.Writer, cs *cleanPlan, keepWS bool) {
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "%s워크스페이스%s\n", MUTED, RESET)
 	label := cs.wsLabel
@@ -346,18 +372,6 @@ func printCleanPlan(w io.Writer, cs *cleanPlan, mode string, keepWS bool) {
 	default:
 		fmt.Fprintf(w, "  %s %s 유지  %s%s%s\n", SKIP, label, MUTED, reason, RESET)
 	}
-
-	if len(cs.sessions) > 0 {
-		fmt.Fprintln(w)
-		fmt.Fprintf(w, "%sClaude 백그라운드 세션%s\n", MUTED, RESET)
-		for _, s := range cs.sessions {
-			busy := ""
-			if s.State == "working" {
-				busy = fmt.Sprintf("  %s작업 중%s", YELLOW, RESET)
-			}
-			fmt.Fprintf(w, "  %s %s 제거 %s· %s%s%s\n", FAIL, s.label(), MUTED, s.ID, RESET, busy)
-		}
-	}
 }
 
 // cleanFlow 는 목록의 ^X 다. 확인을 받고 정리한다. 정리했으면 true.
@@ -369,9 +383,10 @@ func cleanFlow(dir string) bool {
 		pause("↵ 돌아가기")
 		return false
 	}
+	cs.scanWorkspace()
 	name := base(dir)
 	qd := shellQuote(dir)
-	planCmd := "ISSUE_TREE_COLOR=1 " + selfCmd + " clean " + qd + " --dry-run --remote"
+	planCmd := "ISSUE_TREE_COLOR=1 " + selfCmd + " herdr clean " + qd + " --dry-run --remote"
 	out, rc := fz("delete\t정리 · 원격 브랜치 삭제\nkeep\t정리 · 원격 브랜치 유지\ncancel\t취소\n", nil,
 		"--delimiter=\t", "--with-nth=2", "--no-sort", "--disabled",
 		"--input-label= 정리 · "+name+" ", "--input-label-pos=2",
@@ -554,44 +569,63 @@ func runClean(w io.Writer, cs *cleanPlan, mode string) int {
 	return failed
 }
 
+// cleanOpts 의 herdr 는 `issue-tree herdr clean` 이다. 그때만 워크스페이스를 찾고, 정리한 뒤 닫는다.
 type cleanOpts struct {
-	tag, remote                 string
-	dryRun, yes, keepWS, asJSON bool
+	tag, remote                        string
+	dryRun, yes, keepWS, asJSON, herdr bool
 }
 
-func cleanCmd() *cobra.Command {
-	var o cleanOpts
-	cmd := &cobra.Command{
-		Use:   "clean <tree> --remote delete|keep",
-		Short: "Remove a tree's worktrees, branches, folder, and sessions, then close its workspace",
-		Long: `Remove each repository's worktree and local branch, keeping the branch when the main
+const cleanLong = `Remove each repository's worktree and local branch, keeping the branch when the main
 checkout is on it; --remote delete also deletes the remote branch. Claude background
 sessions started inside the issue folder are stopped and removed from claude agents, then
 the issue folder is deleted. If any worktree cannot be removed, the issue folder stays.
+%s
+Deleting the remote branch always asks for y. Keeping it asks only when cleanup would lose
+uncommitted changes, commits found nowhere else, or other files in the issue folder.
+Without a terminal, --yes answers; without --yes it exits with 3 and removes nothing.`
 
+const cleanHerdrNote = `
 The workspace closes last, after every result is printed. A tagged workspace always
 closes; a workspace found by pane folders closes only when every pane is in the issue
 folder or a main checkout of its repositories. If the calling pane is in that workspace,
 closing it ends the caller too.
+`
 
-Deleting the remote branch always asks for y. Keeping it asks only when cleanup would lose
-uncommitted changes, commits found nowhere else, or other files in the issue folder.
-Without a terminal, --yes answers; without --yes it exits with 3 and removes nothing.`,
-		Example: `  issue-tree clean 42-auth --dry-run
-  issue-tree clean 42-auth --remote keep
-  issue-tree clean 42 --tag auth --remote delete --yes`,
+const cleanCoreNote = `
+Nothing that shows the tree closes: issue-tree herdr clean also closes its herdr
+workspace, and Rex's Clean Issue Tree also closes its Rex session.
+`
+
+// cleanCmd 는 clean 이다. herdr 면 `issue-tree herdr clean` 으로, 정리한 뒤 워크스페이스를 닫는다.
+func cleanCmd(herdr bool) *cobra.Command {
+	o := cleanOpts{herdr: herdr}
+	prefix := "issue-tree"
+	cmd := &cobra.Command{
+		Use:               "clean <tree> --remote delete|keep",
+		Short:             "Remove a tree's worktrees, branches, folder, and sessions",
+		Long:              fmt.Sprintf(cleanLong, cleanCoreNote),
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeTree,
 		RunE: func(_ *cobra.Command, args []string) error {
 			return runCleanCLI(args[0], o)
 		},
 	}
+	if herdr {
+		prefix = "issue-tree herdr"
+		cmd.Short = "Remove a tree's worktrees, branches, folder, and sessions, then close its workspace"
+		cmd.Long = fmt.Sprintf(cleanLong, cleanHerdrNote)
+	}
+	cmd.Example = fmt.Sprintf(`  %[1]s clean 42-auth --dry-run
+  %[1]s clean 42-auth --remote keep
+  %[1]s clean 42 --tag auth --remote delete --yes`, prefix)
 	addTreeFlags(cmd, &o.tag)
 	f := cmd.Flags()
 	f.StringVar(&o.remote, "remote", "", "remote branch: delete | keep (keep by default with --dry-run)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print the plan without removing anything")
 	f.BoolVar(&o.yes, "yes", false, "answer y to the confirmation")
-	f.BoolVar(&o.keepWS, "keep-workspace", false, "leave the workspace open")
+	if herdr {
+		f.BoolVar(&o.keepWS, "keep-workspace", false, "leave the workspace open")
+	}
 	f.BoolVar(&o.asJSON, "json", false, "print the plan as JSON (with --dry-run)")
 	cmd.RegisterFlagCompletionFunc("remote", completeRemote)
 	return cmd
@@ -621,6 +655,9 @@ func runCleanCLI(input string, o cleanOpts) error {
 	if cs == nil {
 		return &exitError{exitFail, errText}
 	}
+	if o.herdr {
+		cs.scanWorkspace()
+	}
 	if o.dryRun {
 		if o.asJSON {
 			return writeJSON(cs.toJSON(mode, o.keepWS))
@@ -649,8 +686,21 @@ func runCleanCLI(input string, o cleanOpts) error {
 
 	fmt.Printf("%s정리%s  %s%s/%s\n", BOLD, RESET, MUTED, tilde(cs.dir), RESET)
 	failed := runClean(os.Stdout, cs, mode)
+	if o.herdr {
+		failed += finishHerdrClean(cs, o.keepWS, failed)
+	}
+	if failed > 0 {
+		return fail(exitFail, "실패 %d개", failed)
+	}
+	return nil
+}
+
+// finishHerdrClean 은 herdr clean 의 끝이다. 태그를 정리하고 워크스페이스를 닫거나 남긴다. 늘어난 실패 수를
+// 돌려준다. failed 는 지금까지의 실패 수다.
+func finishHerdrClean(cs *cleanPlan, keepWS bool, failed int) int {
+	more := 0
 	saveTags()
-	closeWS, reason := cs.wsDecision(o.keepWS)
+	closeWS, reason := cs.wsDecision(keepWS)
 	label := cs.wsLabel
 	if label == "" {
 		label = cs.ws
@@ -665,15 +715,12 @@ func runCleanCLI(input string, o cleanOpts) error {
 		os.Stdout.Sync()
 		if err := closeWorkspace(cs); err != nil {
 			fmt.Printf("  %s %s\n", FAIL, err)
-			failed++
+			more++
 		}
 	case cs.ws != "":
 		fmt.Printf("  %s 워크스페이스 %s 유지  %s%s%s\n", SKIP, label, MUTED, reason, RESET)
 	}
-	if failed > 0 {
-		return fail(exitFail, "실패 %d개", failed)
-	}
-	return nil
+	return more
 }
 
 type cleanJSON struct {
@@ -688,7 +735,7 @@ type cleanJSON struct {
 	Files     []string            `json:"files"`
 	Links     []string            `json:"links"`
 	Sessions  []bgSession         `json:"sessions"`
-	Workspace *cleanWorkspaceJSON `json:"workspace"`
+	Workspace *cleanWorkspaceJSON `json:"workspace,omitempty"`
 }
 
 type cleanWorktreeJS struct {
