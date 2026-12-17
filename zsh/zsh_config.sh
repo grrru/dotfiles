@@ -57,13 +57,6 @@ add-zsh-hook precmd _input_modes_reset
 ## Deduplicate PATH (zsh built-in unique array)
 typeset -U path
 
-# Rex pane stacks (rex/lib/pane_stack.lua): when the shell of a stack's shown terminal exits,
-# hand its slot to the stack's next terminal before the pane closes.
-if [[ ${TERM_PROGRAM:-} == rex && -n ${REX_BLOCK:-} ]]; then
-  _rex_pane_stack_exit() { command rex "do" stack_exiting -b "$REX_BLOCK" >/dev/null 2>&1; }
-  add-zsh-hook zshexit _rex_pane_stack_exit
-fi
-
 # clp: in every Rex pane on this server where Claude sits idle or done, end Claude and
 # start it again on the same conversation with the command Rex recorded for it. Only a
 # Claude started from a shell is restarted, so the pane stays. Text left in its prompt is lost.
