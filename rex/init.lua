@@ -1,10 +1,7 @@
 -- Rex config. ~/.config/rex/init.lua links here (see link_rex_config in install.sh).
 
--- Each feature lives in lib/ next to this file (~/.config/rex/lib links to rex/lib, see
--- link_rex_config in install.sh). Rex's require looks only in this file's directory.
---   lib/presets.lua      pane layout presets (Layout: … actions, ctrl+a alt+1/2/3/#)
---   lib/pane_stack.lua   several terminals taking turns in one pane slot (shift+cmd+…)
---   lib/issue_tree.lua   issue-tree trees as Rex sessions (cmd+i, shift+cmd+i, alt+cmd+i)
+-- Rex's require looks only in this file's directory, so ~/.config/rex/lib links to
+-- rex/lib too.
 
 -- ctrl+a prefix, as in tmux and herdr -------------------------------------------
 --   ctrl+a h/j/k/l   focus the pane in that direction

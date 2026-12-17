@@ -14,10 +14,11 @@
 --   shift+cmd+u   take this terminal out of its stack into a pane of its own beside
 --                 the stack
 -- The shown terminal's label reads "⧉ 2/3 nvim". Stacks are saved per session in
--- ~/.local/state/rex/pane-stack.json on the session's host (see the actions below); a
--- stack left with one terminal dissolves.
+-- ~/.local/state/rex/pane-stack.json on the session's host; a stack left with one
+-- terminal dissolves.
 
 local collect = require("lib.tree").collect
+local host_action = require("lib.host").action
 
 local STACK_STATE = os.getenv("HOME") .. "/.local/state/rex/pane-stack.json"
 
@@ -54,7 +55,7 @@ local function stack_api(sid)
 
 	local api = {}
 
-	-- Every block of the session by ID, detached ones included.
+	-- Detached blocks included.
 	function api.blocks()
 		local map = {}
 		for _, b in ipairs(call("session.list_blocks", {}).blocks or {}) do
@@ -84,7 +85,6 @@ local function stack_api(sid)
 		end))
 	end
 
-	-- A new shell, detached.
 	function api.new_shell(cwd)
 		local options = cwd and { cwd = cwd } or nil
 		return call("session.new_block", { flavor = "com.superlogical.terminal.shell", options = options }).block_id
@@ -107,8 +107,7 @@ local function stack_api(sid)
 		call("session.focus_block", { block_id = id })
 	end
 
-	-- Put the stack's next terminal `to` where `from` is, and keep `from` in view beside
-	-- it, on the right.
+	-- `to` takes the slot of `from`, which stays in view on its right.
 	function api.pop(from, to)
 		call("session.move_block", { block_id = to, anchor_block_id = from, direction = "horizontal", side = "before" })
 		call("session.focus_block", { block_id = from })
@@ -122,7 +121,7 @@ local function stack_api(sid)
 		call("session.focus_block", { block_id = id })
 	end
 
-	-- The session's tabs, in order, each with the blocks of its tiled layout.
+	-- Tiled blocks only.
 	function api.tabs()
 		local tabs = {}
 		for _, window in ipairs(call("session.view", {}).windows or {}) do
@@ -187,7 +186,6 @@ local function stack_relabel(api, st, id)
 	end
 end
 
--- Runs fn(api, stacks, blocks, focused) with this session's stacks, then saves them.
 local function stack_run(ctx, fn)
 	local sid = ctx.session_id
 	local api = stack_api(sid)
@@ -257,11 +255,8 @@ function stack_actions.exiting(api, stacks, blocks, cur)
 	stack_relabel(api, st, to)
 end
 
--- Pick a terminal of this session and take it into this pane's stack after the shown
--- terminal. The list has the other panes of every tab and, for a pane that shows a
--- stack, every terminal of that stack, hidden ones included. Only the chosen terminal
--- moves: if it was shown in another stack's slot, that stack's next terminal takes the
--- slot, as herdr's pane-stack adopt does.
+-- A terminal shown in another stack's slot leaves that slot to that stack's next
+-- terminal, as herdr's pane-stack adopt does.
 function stack_actions.add(api, stacks, blocks, cur)
 	if not blocks[cur] or blocks[cur].placement ~= "placed" then
 		return
@@ -309,7 +304,6 @@ function stack_actions.add(api, stacks, blocks, cur)
 	if other then
 		incoming = table.remove(other.members, j)
 		if blocks[choice].placement == "placed" and #other.members > 0 then
-			-- It was shown: the other stack's next terminal takes its slot.
 			local to = other.members[(j - 1) % #other.members + 1].id
 			api.show(choice, to)
 			stack_relabel(api, other, to)
@@ -323,8 +317,6 @@ function stack_actions.add(api, stacks, blocks, cur)
 	stack_relabel(api, st, cur)
 end
 
--- Take the shown terminal out of its stack: the stack's next terminal takes the slot,
--- and this one stays in view beside it as a pane of its own.
 function stack_actions.pop(api, stacks, _, cur)
 	local st, i = stack_of(stacks, cur)
 	if not st then
@@ -395,31 +387,11 @@ for _, a in ipairs({
 	{ name = "stack_pop", title = "Pane Stack: Pop Out", fn = "pop", key = "shift+cmd+u" },
 	{ name = "stack_exiting", title = "Pane Stack: Hand Slot to Next Terminal", fn = "exiting" },
 }) do
-	rex.action({
+	-- On the session's own server, so the stacks are in the file the host's zshexit hook reads.
+	host_action({
 		name = a.name,
 		title = a.title,
 		run = function(ctx)
-			-- In a session on another host, the Mac app runs this file in its own server,
-			-- which reaches the host only by asking the app to relay each call, and keeps
-			-- the stacks in this machine's file, where the host's zshexit hook can't see
-			-- them. Hand the action to the host's server, which runs its own copy of this
-			-- file there, with the host's file and no relay. Pickers still show here: the
-			-- host asks the client that sent the action. If the host can't run it (say,
-			-- its copy of this file is older), fail rather than run it here against this
-			-- machine's file.
-			if ctx.server then
-				local origin = (ctx.origin == "key" or ctx.origin == "palette") and ctx.origin or nil
-				local ok, err = rex.call("client.action", {
-					action = a.name,
-					session_id = ctx.session_id,
-					block_id = ctx.block_id,
-					origin = origin,
-				})
-				if not ok then
-					error(("%s: %s (update rex/init.lua there)"):format(tostring(ctx.server), tostring(err)))
-				end
-				return
-			end
 			stack_run(ctx, stack_actions[a.fn])
 		end,
 	})

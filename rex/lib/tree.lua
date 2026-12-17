@@ -3,7 +3,7 @@
 
 local M = {}
 
--- The block IDs of a layout tree, in layout order (top left first), appended to out.
+-- Layout order: top left first.
 function M.collect(node, out)
 	if node.split then
 		M.collect(node.split.before, out)

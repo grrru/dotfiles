@@ -138,8 +138,7 @@ local function arrange(ctx, name, size)
 	api.focus(ctx.block_id)
 end
 
--- One action per preset, so each shows in the command palette (shift+cmd+p) by name.
--- No keys are bound; add rex.bind lines here to give one a shortcut.
+-- One action per preset, so each shows in the command palette by name.
 local layouts = {
 	{ name = "layout_even", title = "Layout: Even", preset = "even" },
 	{ name = "layout_two", title = "Layout: Two (65:35)", preset = "two" },
