@@ -4,7 +4,7 @@
 
 One folder per issue under `WORKTREE`, holding a worktree of the issue branch
 (`issue/<number>[-<tag>]`) for each repository involved. The CLI makes, changes, and cleans
-up trees. Rex opens them with a shell in the issue folder on the left and `claude agents` on
+up trees. Rex opens them with a shell in the issue folder on the left and `claude` on
 the right: see [`rex/lib/issue_tree.lua`](../../rex/lib/issue_tree.lua) (`cmd+i` list,
 `shift+cmd+i` new, `alt+cmd+i` clean up).
 

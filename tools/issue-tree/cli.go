@@ -44,7 +44,7 @@ Trees actions (rex/lib/issue_tree.lua), which take the layout from list --json
 Settings come from the environment, then KEY=VALUE lines in $ISSUE_TREE_CONFIG or else
 "${XDG_CONFIG_HOME:-~/.config}/issue-tree/config.sh":
   WORKTREE, WORKSPACE    issue folders, and repositories one level below
-  ISSUE_TREE_RIGHT_CMD   right pane command; empty opens a shell (default "claude agents")
+  ISSUE_TREE_RIGHT_CMD   right pane command; empty opens a shell (default "claude")
   ISSUE_TREE_RIGHT_CWD   right pane folder of a tree without a session folder:
                          main (first repository's main checkout) | worktree | issue
   ISSUE_TREE_RATIO       left pane width ratio (default 0.65)

@@ -1,6 +1,6 @@
 -- Issue trees -------------------------------------------------------------------
 -- Opens an issue-tree (tools/issue-tree) as a Rex session named after the tree
--- folder: a shell in the issue folder on the left and `claude agents` in the session
+-- folder: a shell in the issue folder on the left and `claude` in the session
 -- folder on the right, as issue-tree's list --json describes. Everything runs on the
 -- host of the session the keys are pressed in.
 --   cmd+i         issue tree list, most recently worked on first
@@ -10,7 +10,7 @@
 local host_action = require("lib.host").action
 
 -- For an issue-tree whose list --json has no right_cmd or ratio.
-local ISSUE_TREE_RIGHT_CMD = "claude agents"
+local ISSUE_TREE_RIGHT_CMD = "claude"
 local ISSUE_TREE_RATIO = 0.65
 
 local function sh_quote(s)
@@ -176,7 +176,7 @@ host_action({
 			places[#places + 1] = { id = "main:" .. r, title = r .. " (main checkout)", icon = "folder" }
 		end
 		local place =
-			rex.ui.pick({ title = "Session folder", placeholder = "Where claude agents runs", items = places })
+			rex.ui.pick({ title = "Session folder", placeholder = "Where claude runs", items = places })
 		if not place then
 			return
 		end
@@ -233,6 +233,32 @@ local function it_close_session(name)
 	end
 end
 
+-- Claude panes in the tree's session, and how many are mid-task, from the status
+-- Claude reports to Rex.
+local function it_claude_panes(name)
+	local panes, busy = 0, 0
+	for _, s in ipairs(it_call("session.list", {}).sessions or {}) do
+		if s.label == name then
+			local sid = s.session_id
+			local blocks = rex.call("session.list_blocks", { session_id = sid })
+			for _, b in ipairs(blocks and blocks.blocks or {}) do
+				local args = { session_id = sid, block_id = b.block_id, method = "program_status" }
+				local st = b.block_id and rex.call("block.method", args)
+				for _, r in ipairs(st and st.records or {}) do
+					if r.effective_app == "claude-code" then
+						panes = panes + 1
+						if r.state == "working" or r.state == "blocked" then
+							busy = busy + 1
+						end
+						break
+					end
+				end
+			end
+		end
+	end
+	return panes, busy
+end
+
 host_action({
 	name = "issue_tree_clean",
 	title = "Clean Up Issue Tree…",
@@ -240,7 +266,7 @@ host_action({
 		local trees = it_trees()
 		local name = rex.ui.pick({
 			title = "Clean up an issue tree on " .. where(),
-			placeholder = "Remove its worktrees, branches, folder and Claude sessions",
+			placeholder = "Remove its worktrees, branches and folder, and close its session",
 			items = it_tree_items(trees),
 		})
 		if not name or name == "none" then
@@ -248,10 +274,13 @@ host_action({
 		end
 
 		local keep, delete = it_clean_plans(name)
-		local summary = ("%d worktrees · %d Claude sessions · its session closes"):format(
-			#(keep.worktrees or {}),
-			#(keep.sessions or {})
-		)
+		local panes, busy = it_claude_panes(name)
+		local summary = ("%d worktrees · its session closes"):format(#(keep.worktrees or {}))
+		if busy > 0 then
+			summary = ("%s · ⚠ %d of %d Claude panes still working"):format(summary, busy, panes)
+		elseif panes > 0 then
+			summary = ("%s with %d Claude panes"):format(summary, panes)
+		end
 		local mode = rex.ui.pick({
 			title = "Clean up " .. name,
 			placeholder = summary,

@@ -240,14 +240,11 @@ func sessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "session <tree> [<where>]",
 		Short: "Show or set the tree's session folder",
-		Long: `Show or set the tree's session folder, where the right pane (claude agents) of the
-tree's session and the Claude sessions made from it start. <where> is issue | worktree[:<repo>] |
-main[:<repo>] | a folder path, using the first repository when none is named. --default
-removes the setting so ISSUE_TREE_RIGHT_CWD applies.
-
-clean removes only sessions started inside the issue folder, so a session started in a
-main checkout stays. A session that is already open picks up the change when it is next
-made.`,
+		Long: `Show or set the tree's session folder, where the right pane (claude) of the tree's
+session starts. <where> is issue | worktree[:<repo>] | main[:<repo>] | a folder path, using
+the first repository when none is named. --default removes the setting so
+ISSUE_TREE_RIGHT_CWD applies. A session that is already open picks up the change when it is
+next made.`,
 		Args: cobra.RangeArgs(1, 2),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) != 1 {

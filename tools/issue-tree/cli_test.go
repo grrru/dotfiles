@@ -149,7 +149,7 @@ func TestListShowJSON(t *testing.T) {
 	}
 	out := capture(t, func() { runCLI("list", []string{"--json"}) })
 	if !strings.Contains(out, `"name": "76-l"`) || strings.Contains(out, `"workspace"`) ||
-		!strings.Contains(out, `"right_cmd": "claude agents"`) || !strings.Contains(out, `"ratio": "0.65"`) {
+		!strings.Contains(out, `"right_cmd": "claude"`) || !strings.Contains(out, `"ratio": "0.65"`) {
 		t.Errorf("list --json = %s", out)
 	}
 	out = capture(t, func() { runCLI("show", []string{"76-l", "--json"}) })

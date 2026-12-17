@@ -13,8 +13,8 @@ import (
 
 var testRoot string
 
-// TestMain 은 claude 를 stub 으로 바꾸고 HOME·WORKTREE·WORKSPACE·git 설정을 임시 폴더로 돌려,
-// 테스트가 실제 이슈 폴더나 Claude 세션에 닿지 않게 한다.
+// TestMain 은 HOME·WORKTREE·WORKSPACE·git 설정을 임시 폴더로 돌려, 테스트가 실제 이슈 폴더에
+// 닿지 않게 한다.
 func TestMain(m *testing.M) {
 	root, err := os.MkdirTemp("", "issuetree-test.")
 	if err != nil {
@@ -26,22 +26,10 @@ func TestMain(m *testing.M) {
 	for _, d := range []string{"home", "wt", "ws"} {
 		os.MkdirAll(filepath.Join(root, d), 0o755)
 	}
-	for _, k := range []string{"ISSUE_TREE_RIGHT_CMD", "ISSUE_TREE_CLAUDE_BIN", "XDG_CONFIG_HOME",
+	for _, k := range []string{"ISSUE_TREE_RIGHT_CMD", "XDG_CONFIG_HOME",
 		"ISSUE_TREE_CONFIG", "ISSUE_TREE_RATIO", "ISSUE_TREE_RIGHT_CWD"} {
 		os.Unsetenv(k)
 	}
-	claudeStub := filepath.Join(root, "claude-stub")
-	os.WriteFile(claudeStub, []byte(`#!/bin/sh
-case "$1" in
-agents) cat "$CLAUDE_STUB_LIST" 2>/dev/null || echo '[]' ;;
-rm | stop)
-  echo "$1 $2" >> "$CLAUDE_STUB_LOG"
-  if [ "$1" = rm ] && [ "$2" = "$CLAUDE_STUB_RM_FAIL" ]; then echo "unpushed commits" >&2; exit 1; fi ;;
-esac
-`), 0o755)
-	os.Setenv("ISSUE_TREE_CLAUDE_BIN", claudeStub)
-	os.Setenv("CLAUDE_STUB_LIST", filepath.Join(root, "claude-list.json"))
-	os.Setenv("CLAUDE_STUB_LOG", filepath.Join(root, "claude-calls.log"))
 	os.Setenv("HOME", filepath.Join(root, "home"))
 	os.Setenv("WORKTREE", filepath.Join(root, "wt"))
 	os.Setenv("WORKSPACE", filepath.Join(root, "ws"))
@@ -219,54 +207,6 @@ func TestSetupAndCleanScan(t *testing.T) {
 	}
 	if out := mustGit(t, alpha, "worktree", "list"); strings.Contains(out, "20-scan") {
 		t.Errorf("worktree 등록이 남음: %s", out)
-	}
-}
-
-func TestCleanStopsBackgroundSessions(t *testing.T) {
-	alpha := newRepo(t, "alpha-bg")
-	dir := filepath.Join(worktreeDir, "21-bg")
-	if !doSetup(dir, "21", "", "issue/21-bg", "", []string{alpha}) {
-		t.Fatal("doSetup")
-	}
-	wt := repoRows(dir)[0].Worktree
-	list := `[
-  {"id":"aaaa1111","kind":"background","cwd":"` + wt + `","name":"in-tree","state":"working"},
-  {"id":"bbbb2222","kind":"background","cwd":"` + dir + `","state":"done"},
-  {"id":"cccc3333","kind":"background","cwd":"` + dir + `-other","name":"other-tree"},
-  {"id":"dddd4444","kind":"background","cwd":"` + alpha + `","name":"main-checkout"},
-  {"id":"eeee5555","kind":"interactive","cwd":"` + wt + `","name":"pane"}
-]`
-	os.WriteFile(os.Getenv("CLAUDE_STUB_LIST"), []byte(list), 0o644)
-	defer os.Remove(os.Getenv("CLAUDE_STUB_LIST"))
-	logPath := os.Getenv("CLAUDE_STUB_LOG")
-	os.Remove(logPath)
-	// rm 이 거절한 세션은 stop 으로 끄기만 한다.
-	os.Setenv("CLAUDE_STUB_RM_FAIL", "bbbb2222")
-	defer os.Unsetenv("CLAUDE_STUB_RM_FAIL")
-
-	cs, errText := cleanScan(dir)
-	if cs == nil {
-		t.Fatal(errText)
-	}
-	var ids []string
-	for _, s := range cs.sessions {
-		ids = append(ids, s.ID)
-	}
-	if !reflect.DeepEqual(ids, []string{"aaaa1111", "bbbb2222"}) {
-		t.Errorf("sessions = %v", ids)
-	}
-	if w := cs.warnings("keep"); len(w) != 0 {
-		t.Errorf("세션은 확인 입력 대상이 아니다: %v", w)
-	}
-
-	runClean(io.Discard, cs, "keep")
-	data, _ := os.ReadFile(logPath)
-	want := []string{"rm aaaa1111", "rm bbbb2222", "stop bbbb2222"}
-	if got := strings.Split(strings.TrimSpace(string(data)), "\n"); !reflect.DeepEqual(got, want) {
-		t.Errorf("claude 호출 = %q, want %q", got, want)
-	}
-	if exists(dir) {
-		t.Error("정리 후 폴더가 남음")
 	}
 }
 

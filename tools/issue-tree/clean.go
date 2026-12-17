@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -25,52 +24,11 @@ type cleanExtra struct {
 	dirty, lost int
 }
 
-// bgSession 은 `claude agents --json` 의 백그라운드 세션 한 줄이다.
-type bgSession struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Cwd   string `json:"cwd"`
-	Name  string `json:"name"`
-	State string `json:"state"`
-}
-
-// bgSessions 는 dir 안에서 시작해 아직 떠 있는 Claude 백그라운드 세션이다. claude 가 없거나 목록을
-// 못 읽으면 빈 목록이다. 세션 cwd 는 심볼릭 링크를 푼 경로라서 dir 도 풀어서 비교한다.
-func bgSessions(dir string) []bgSession {
-	out, _, code := run("", nil, claudeBin, "agents", "--json")
-	if code != 0 {
-		return nil
-	}
-	var all []bgSession
-	if json.Unmarshal([]byte(out), &all) != nil {
-		return nil
-	}
-	real, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		real = dir
-	}
-	var found []bgSession
-	for _, s := range all {
-		if s.Kind == "background" && s.ID != "" && (under(s.Cwd, dir) || under(s.Cwd, real)) {
-			found = append(found, s)
-		}
-	}
-	return found
-}
-
-func (s bgSession) label() string {
-	if s.Name != "" {
-		return s.Name
-	}
-	return s.ID
-}
-
 type cleanPlan struct {
 	dir, branch                 string
 	rows                        []cleanRow
 	extras                      []cleanExtra
 	files, links                []string
-	sessions                    []bgSession
 	repos                       []string
 	dirty, lostKeep, lostDelete int
 }
@@ -145,7 +103,6 @@ func cleanScan(dir string) (*cleanPlan, string) {
 		cs.files = append(cs.files, name)
 	}
 
-	cs.sessions = bgSessions(dir)
 	return cs, ""
 }
 
@@ -272,44 +229,12 @@ func printCleanPlan(w io.Writer, cs *cleanPlan, mode string) {
 		}
 	}
 
-	if len(cs.sessions) > 0 {
-		fmt.Fprintln(w)
-		fmt.Fprintf(w, "%sClaude 백그라운드 세션%s\n", MUTED, RESET)
-		for _, s := range cs.sessions {
-			busy := ""
-			if s.State == "working" {
-				busy = fmt.Sprintf("  %s작업 중%s", YELLOW, RESET)
-			}
-			fmt.Fprintf(w, "  %s %s 제거 %s· %s%s%s\n", FAIL, s.label(), MUTED, s.ID, RESET, busy)
-		}
-	}
 }
 
 // runClean 은 계획대로 지우고 결과를 줄마다 쓴다. 실패 수를 돌려준다.
-// worktree 를 지우다 실패하면 이슈 폴더는 남긴다. 백그라운드 세션은 폴더를 지우기 전에 끄고 목록에서 지운다.
+// worktree 를 지우다 실패하면 이슈 폴더는 남긴다.
 func runClean(w io.Writer, cs *cleanPlan, mode string) int {
 	failed := 0
-
-	// claude stop 은 세션을 목록에 남기므로 claude rm 으로 끄고 목록에서도 지운다. rm 은 세션이 만든
-	// worktree 를 지우기 위험하면 거절하는데, 그때는 stop 으로 끄기만 한다.
-	for _, s := range cs.sessions {
-		out, stderr, code := run("", nil, claudeBin, "rm", s.ID)
-		if code == 0 {
-			fmt.Fprintf(w, "  %s %s  Claude 세션 제거\n", OK, s.label())
-			continue
-		}
-		why := errMsg(stderr)
-		if why == "" {
-			why = errMsg(out)
-		}
-		if _, stderr, code := run("", nil, claudeBin, "stop", s.ID); code == 0 {
-			fmt.Fprintf(w, "  %s %s  Claude 세션 종료만  %s%s%s\n", SKIP, s.label(), YELLOW, why, RESET)
-		} else {
-			fmt.Fprintf(w, "  %s %s  Claude 세션  %s%s%s\n", FAIL, s.label(), RED, errMsg(stderr), RESET)
-		}
-		failed++
-	}
-	sessionFailed := failed
 
 	for _, r := range cs.rows {
 		if !isDir(r.repo) {
@@ -341,7 +266,7 @@ func runClean(w io.Writer, cs *cleanPlan, mode string) int {
 		}
 	}
 
-	if failed == sessionFailed {
+	if failed == 0 {
 		os.RemoveAll(cs.dir)
 		fmt.Fprintf(w, "  %s 이슈 폴더 삭제\n", OK)
 	} else {
@@ -398,10 +323,9 @@ type cleanOpts struct {
 }
 
 const cleanLong = `Remove each repository's worktree and local branch, keeping the branch when the main
-checkout is on it; --remote delete also deletes the remote branch. Claude background
-sessions started inside the issue folder are stopped and removed from claude agents, then
-the issue folder is deleted. If any worktree cannot be removed, the issue folder stays.
-Nothing that shows the tree closes; Rex's Clean Up Issue Tree also closes its Rex session.
+checkout is on it; --remote delete also deletes the remote branch. Then the issue folder is
+deleted. If any worktree cannot be removed, the issue folder stays. Nothing that shows the
+tree closes; Rex's Clean Up Issue Tree also closes its Rex session and the Claude in it.
 
 Deleting the remote branch always asks for y. Keeping it asks only when cleanup would lose
 uncommitted changes, commits found nowhere else, or other files in the issue folder.
@@ -411,7 +335,7 @@ func cleanCmd() *cobra.Command {
 	var o cleanOpts
 	cmd := &cobra.Command{
 		Use:   "clean <tree> --remote delete|keep",
-		Short: "Remove a tree's worktrees, branches, folder, and sessions",
+		Short: "Remove a tree's worktrees, branches, and folder",
 		Long:  cleanLong,
 		Example: `  issue-tree clean 42-auth --dry-run
   issue-tree clean 42-auth --remote keep
@@ -501,7 +425,6 @@ type cleanJSON struct {
 	Branches  []cleanBranchJS   `json:"branches"`
 	Files     []string          `json:"files"`
 	Links     []string          `json:"links"`
-	Sessions  []bgSession       `json:"sessions"`
 }
 
 type cleanWorktreeJS struct {
@@ -530,7 +453,7 @@ func (cs *cleanPlan) toJSON(mode string) cleanJSON {
 	out := cleanJSON{
 		Tree: cs.dir, Branch: cs.branch, Mode: mode, Confirm: cs.needsConfirm(mode), Warnings: cs.warnings(mode),
 		Worktrees: []cleanWorktreeJS{}, Extras: []cleanExtraJS{}, Branches: []cleanBranchJS{},
-		Files: cs.files, Links: cs.links, Sessions: cs.sessions,
+		Files: cs.files, Links: cs.links,
 	}
 	for _, r := range cs.rows {
 		out.Worktrees = append(out.Worktrees, cleanWorktreeJS{r.repo, r.wt, r.exists, r.dirty, r.ignored})
@@ -550,9 +473,6 @@ func (cs *cleanPlan) toJSON(mode string) cleanJSON {
 		if *p == nil {
 			*p = []string{}
 		}
-	}
-	if out.Sessions == nil {
-		out.Sessions = []bgSession{}
 	}
 	return out
 }

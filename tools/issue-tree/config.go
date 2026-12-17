@@ -11,7 +11,6 @@ import (
 
 // 실행 환경과 설정. main 에서 loadConfig 로 한 번 채운다.
 var (
-	claudeBin    string
 	rightCmd     string
 	rightCwd     string
 	ratio        string
@@ -33,15 +32,13 @@ func envOr(name, def string) string {
 
 // loadConfig 는 환경 변수를 읽고 configFile($ISSUE_TREE_CONFIG, 없으면
 // "${XDG_CONFIG_HOME:-~/.config}/issue-tree/config.sh")의 KEY=VALUE 줄로 덮어쓴다.
-// ISSUE_TREE_RIGHT_CMD 는 빈 값(셸만 연다)과 지정하지 않음(기본 "claude agents")을 구분한다.
+// ISSUE_TREE_RIGHT_CMD 는 빈 값(셸만 연다)과 지정하지 않음(기본 "claude")을 구분한다.
 func loadConfig() {
 	homeDir, _ = os.UserHomeDir()
-	claudeBin = envOr("ISSUE_TREE_CLAUDE_BIN", "claude")
-
 	if v, ok := os.LookupEnv("ISSUE_TREE_RIGHT_CMD"); ok {
 		rightCmd = v
 	} else {
-		rightCmd = "claude agents"
+		rightCmd = "claude"
 	}
 	rightCwd = envOr("ISSUE_TREE_RIGHT_CWD", "main")
 	ratio = envOr("ISSUE_TREE_RATIO", "0.65")

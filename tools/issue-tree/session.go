@@ -7,10 +7,8 @@ import (
 	"strings"
 )
 
-// 세션 폴더는 tree 를 열 때 오른쪽 패널(기본 claude agents)이 뜨는 폴더다. 그 패널에서 만든 Claude
-// 세션이 이 폴더에서 시작한다. clean 은 이슈 폴더 안에서 도는 세션만 끄므로, main 체크아웃에서 시작한
-// 세션은 정리 대상이 아니다. tree 마다 tracker 의 SESSION_CWD 에 절대 경로로 두고, 없으면
-// ISSUE_TREE_RIGHT_CWD 를 따른다.
+// 세션 폴더는 tree 를 열 때 오른쪽 패널(기본 claude)이 뜨는 폴더다. tree 마다 tracker 의 SESSION_CWD 에
+// 절대 경로로 두고, 없으면 ISSUE_TREE_RIGHT_CWD 를 따른다.
 
 // defaultSessionCwd 는 ISSUE_TREE_RIGHT_CWD 가 가리키는 폴더다. rows 는 tree 의 레포 줄이다.
 func defaultSessionCwd(dir string, rows []repoRow) string {
