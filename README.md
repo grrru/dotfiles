@@ -25,9 +25,9 @@ Keep the checkout where it is: the links point into it. Existing configs are mov
 | `zsh/`, `bash/`, `common.sh` | Shell config; `common.sh` is shared by both shells |
 | `ghostty/` | Ghostty config |
 | `herdr/` | herdr config and pane layout presets |
-| `herdr/plugins/issue-tree/` | CLI for per-issue worktrees across repositories ([README](herdr/plugins/issue-tree/README.md)) |
 | `herdr/plugins/pane-stack/` | herdr plugin: several terminals take turns in one pane ([README](herdr/plugins/pane-stack/README.md)) |
 | `rex/` | Rex config: layout presets, pane stacks, issue trees |
+| `tools/issue-tree/` | CLI for per-issue worktrees across repositories ([README](tools/issue-tree/README.md)) |
 | `claude/` | Claude Code keybindings |
 | `macos/` | LaunchAgents and Korean input setup ([README](macos/README.md)) |
 | `scripts/` | Commands on `PATH`, such as `toggle-theme` |

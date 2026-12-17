@@ -29,20 +29,11 @@ func fail(code int, format string, a ...any) error {
 	return &exitError{code, fmt.Sprintf(format, a...)}
 }
 
-// codeErr 는 종료 코드를 그대로 돌려주는 오류다. 0 이면 nil.
-func codeErr(rc int) error {
-	if rc == 0 {
-		return nil
-	}
-	return &exitError{code: rc}
-}
-
 const rootLong = `Create and clean up issue trees. An issue tree is a folder under $WORKTREE with a
 worktree of the issue branch for each repository involved.
 
-These commands only handle trees. Opening one is up to what shows it: issue-tree herdr
-opens herdr workspaces and runs the herdr popups (list C-a i, new tree C-a I), and Rex's
-Issue Trees actions (rex/init.lua) open Rex sessions. Both take the layout from list --json
+These commands only handle trees. Opening one is up to what shows it, such as Rex's Issue
+Trees actions (rex/lib/issue_tree.lua), which take the layout from list --json
 (session_cwd, right_cmd, ratio).
 
 <tree> is one of:
@@ -51,8 +42,7 @@ Issue Trees actions (rex/init.lua) open Rex sessions. Both take the layout from 
   issue         42, #42, or an issue link; add --tag unless the issue has only one tree
 
 Settings come from the environment, then KEY=VALUE lines in $ISSUE_TREE_CONFIG or else
-"${XDG_CONFIG_HOME:-~/.config}/issue-tree/config.sh", and inside herdr last from
-"$(herdr plugin config-dir dotfiles.issue-tree)/config.sh":
+"${XDG_CONFIG_HOME:-~/.config}/issue-tree/config.sh":
   WORKTREE, WORKSPACE    issue folders, and repositories one level below
   ISSUE_TREE_RIGHT_CMD   right pane command; empty opens a shell (default "claude agents")
   ISSUE_TREE_RIGHT_CWD   right pane folder of a tree without a session folder:
@@ -62,11 +52,10 @@ Settings come from the environment, then KEY=VALUE lines in $ISSUE_TREE_CONFIG o
 Exit codes: 0 success, 1 failure, 2 usage error, 3 confirmation needed (clean).
 setup exits 0 when at least one repository is attached; clean exits 1 when any step fails.
 
-Requires git, and fzf 0.58+ for the popups.`
+Requires git.`
 
 // execute 는 명령을 실행하고 종료 코드를 돌려준다. exitError 가 아닌 오류는 cobra 와 pflag 가 낸 사용법 오류다.
 func execute(args []string) int {
-	herdrMode = false // `issue-tree herdr …` 이면 그 명령이 켠다
 	root := newRootCmd()
 	root.SetArgs(args)
 	cmd, err := root.ExecuteC()
@@ -88,7 +77,7 @@ func execute(args []string) int {
 func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "issue-tree",
-		Short:         "Create, open, and clean up issue trees",
+		Short:         "Create and clean up issue trees",
 		Long:          rootLong,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -98,45 +87,8 @@ func newRootCmd() *cobra.Command {
 			return &exitError{code: exitUsage}
 		},
 	}
-	root.AddGroup(&cobra.Group{ID: "tree", Title: "Tree commands:"}, &cobra.Group{ID: "front", Title: "Opening trees:"})
-	for _, c := range []*cobra.Command{listCmd(false), showCmd(false), setupCmd(false), issueCmd(), sessionCmd(), cleanCmd(false)} {
-		c.GroupID = "tree"
-		root.AddCommand(c)
-	}
-	h := herdrCmd()
-	h.GroupID = "front"
-	root.AddCommand(h)
-	root.AddCommand(legacyHerdrCmds()...)
-
-	// fzf 콜백. fzf 가 넘기는 입력은 - 로 시작할 수 있어서 옵션으로 해석하지 않는다.
-	root.AddCommand(
-		internalCmd("issue-preview", 1, func(a []string) int { return cmdIssuePreview(a[0], arg(a, 1)) }),
-		internalCmd("form-items", 1, func(a []string) int { return cmdFormItems(a[0]) }),
-		internalCmd("form-event", 2, func(a []string) int { return cmdFormEvent(a[0], a[1], arg(a, 2), arg(a, 3)) }),
-		internalCmd("form-preview", 1, func(a []string) int { return cmdFormPreview(a[0], arg(a, 1), arg(a, 2)) }),
-		internalCmd("form-repos", 1, func(a []string) int { return cmdFormRepos(a[0]) }),
-		internalCmd("form-session", 1, func(a []string) int { return cmdFormSession(a[0]) }),
-		internalCmd("repo-key", 2, func(a []string) int { return cmdRepoKey(a[0], a[1]) }),
-		internalCmd("repo-preview", 1, func(a []string) int { return cmdRepoPreview(a[0]) }),
-	)
+	root.AddCommand(listCmd(), showCmd(), setupCmd(), issueCmd(), sessionCmd(), cleanCmd())
 	return root
-}
-
-func internalCmd(use string, minArgs int, run func([]string) int) *cobra.Command {
-	return &cobra.Command{
-		Use:                use,
-		Hidden:             true,
-		DisableFlagParsing: true,
-		Args:               cobra.MinimumNArgs(minArgs),
-		RunE:               func(_ *cobra.Command, a []string) error { return codeErr(run(a)) },
-	}
-}
-
-func arg(args []string, i int) string {
-	if i < len(args) {
-		return args[i]
-	}
-	return ""
 }
 
 // needEnv 는 WORKTREE 와 WORKSPACE 가 폴더가 아니면 exit 1 오류다.
@@ -215,15 +167,7 @@ func addTreeFlags(cmd *cobra.Command, tag *string) {
 	cmd.RegisterFlagCompletionFunc("tag", completeTags)
 }
 
-// printWorkspace 는 연 워크스페이스와, 옮긴 패널이 있으면 그 패널 줄을 쓴다.
-func printWorkspace(ws, pane string) {
-	fmt.Printf("workspace  %s (%s)\n", workspaceLabel(ws), ws)
-	if pane != "" {
-		fmt.Printf("pane       %s\n", pane)
-	}
-}
-
-// 자동완성 후보는 파일과 herdr pane·workspace 목록만 읽는다. git fetch 나 claude 처럼 느린 명령은 부르지 않는다.
+// 자동완성 후보는 파일만 읽는다. git fetch 나 claude 처럼 느린 명령은 부르지 않는다.
 
 // completeTree 는 첫 인자 <tree> 의 후보다. 폴더 이름을 tracker 수정 시각이 늦은 순으로 낸다.
 func completeTree(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
@@ -369,26 +313,6 @@ func completeSetupSession(cmd *cobra.Command, args []string, toComplete string) 
 		}
 	}
 	return sessionCompletions(names, toComplete)
-}
-
-// completePanes 는 --here, --pane 후보다. 대화 중인 패널($HERDR_PANE_ID)이 먼저 온다.
-func completePanes(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	labels := map[string]string{}
-	for _, w := range workspaceList() {
-		labels[w.WorkspaceID] = w.Label
-	}
-	self := os.Getenv("HERDR_PANE_ID")
-	var out []string
-	if self != "" {
-		out = append(out, self+"\tthis pane")
-	}
-	for _, p := range paneList("") {
-		if p.PaneID == self {
-			continue
-		}
-		out = append(out, p.PaneID+"\t"+labels[p.WorkspaceID]+" · "+tilde(p.Cwd))
-	}
-	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
 func completeRemote(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {

@@ -93,18 +93,6 @@ type = "plugin_action"
 command = "dotfiles.pane-stack.swap"
 description = "표시한 pane 과 이 pane 자리 바꾸기"
 
-[[keys.command]]
-key = "prefix+i"
-type = "plugin_action"
-command = "dotfiles.issue-tree.pick"
-description = "이슈 tree 목록"
-
-[[keys.command]]
-key = "prefix+shift+i"
-type = "plugin_action"
-command = "dotfiles.issue-tree.new"
-description = "새 이슈 tree"
-
 # pane 한 자리에 쌓은 터미널 스택은 목록 popup(S)에서 고르거나, herdr 의 탭 키(c/n/p)와 pane
 # 닫기(x)에 ctrl 을 더한 키로 다룬다.
 [[keys.command]]

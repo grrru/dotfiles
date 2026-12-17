@@ -46,31 +46,6 @@ func noTTYStdin(t *testing.T) {
 	t.Cleanup(func() { os.Stdin = old; f.Close() })
 }
 
-// herdrStub 은 panes·workspaces JSON 을 돌려주고 호출을 calls 파일에 적는 herdr 다.
-func herdrStub(t *testing.T, panes, workspaces string) string {
-	t.Helper()
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "panes.json"), []byte(`{"result":{"panes":[`+panes+`]}}`), 0o644)
-	os.WriteFile(filepath.Join(dir, "workspaces.json"), []byte(`{"result":{"workspaces":[`+workspaces+`]}}`), 0o644)
-	stub := filepath.Join(dir, "herdr")
-	os.WriteFile(stub, []byte(`#!/bin/sh
-d=$(dirname "$0")
-echo "$*" >> "$d/calls"
-case "$1 $2" in
-"pane list") cat "$d/panes.json" ;;
-"workspace list") cat "$d/workspaces.json" ;;
-"workspace get") printf '{"result":{"workspace":{"workspace_id":"%s","label":"L-%s"}}}\n' "$3" "$3" ;;
-"pane get") printf '{"result":{"pane":{"pane_id":"%s"}}}\n' "$3" ;;
-*) echo '{"result":{}}' ;;
-esac
-`), 0o755)
-	saved := herdrBin
-	herdrBin = stub
-	wsState.loaded = false
-	t.Cleanup(func() { herdrBin = saved; wsState.loaded = false })
-	return dir
-}
-
 func TestTreeArg(t *testing.T) {
 	newRepo(t, "alpha-arg")
 	for _, args := range [][]string{
@@ -108,8 +83,6 @@ func TestCLIUsageErrors(t *testing.T) {
 		{"setup", "72", "73", "--repo", "alpha-use", "--no-open"},
 		{"setup", "72", "--bogus"},
 		{"setup", "72", "--repo"},
-		{"setup", "72", "--repo", "alpha-use", "--here", "w:p", "--pane", "w:p"},
-		{"setup", "72", "--repo", "alpha-use", "--here", "w:p", "--no-open"},
 		{"setup", "abc", "--repo", "alpha-use", "--no-open"},
 		{"show"},
 		{"clean", "72"},
@@ -128,16 +101,6 @@ func TestCLIUsageErrors(t *testing.T) {
 	// 이미 있는 레포만 다시 주면 새로 만든 것은 없지만 성공이다.
 	if rc := execute([]string{"setup", "72", "--repo", "alpha-use", "--no-open"}); rc != 0 {
 		t.Errorf("기존 레포 다시 = %d", rc)
-	}
-	root := newRootCmd()
-	for _, name := range []string{"pick", "new", "picker", "creator", "restore-tags", "sync-tags", "form-event", "issue-preview"} {
-		if c, _, err := root.Find([]string{name}); err != nil || c.Name() != name {
-			t.Errorf("명령 %s 없음", name)
-		}
-	}
-	// fzf 콜백은 - 로 시작하는 입력을 옵션으로 해석하지 않는다.
-	if rc := execute([]string{"issue-preview", filepath.Join(worktreeDir, "72"), "--x"}); rc != 0 {
-		t.Errorf("콜백 인자 = %d", rc)
 	}
 }
 
@@ -275,76 +238,6 @@ func TestCleanCLI(t *testing.T) {
 	mustGit(t, alpha, "worktree", "unlock", locked)
 }
 
-func TestCleanWorkspace(t *testing.T) {
-	noTTYStdin(t)
-	alpha := newRepo(t, "alpha-ws")
-	setup := func(num string) (string, string) {
-		if rc := runCLI("setup", []string{num, "--repo", "alpha-ws", "--no-open"}); rc != 0 {
-			t.Fatal(rc)
-		}
-		dir := filepath.Join(worktreeDir, num)
-		return dir, treeID(dir)
-	}
-	dir, id := setup("81")
-	pane := func(id, ws, cwd string) string {
-		return `{"pane_id":"` + id + `","workspace_id":"` + ws + `","cwd":"` + cwd + `"}`
-	}
-	plan := func() *cleanPlan {
-		cs, why := cleanScan(dir)
-		if cs == nil {
-			t.Fatal(why)
-		}
-		cs.scanWorkspace()
-		return cs
-	}
-
-	// 토큰이 붙은 워크스페이스는 밖의 패널이 있어도 닫는다.
-	herdrStub(t, pane("w1:p1", "w1", "/elsewhere"), `{"workspace_id":"w1","label":"T","tokens":{"issue_tree":"`+id+`"}}`)
-	if closeWS, reason := plan().wsDecision(false); !closeWS || reason != "토큰" {
-		t.Errorf("토큰 = %v %s", closeWS, reason)
-	}
-	// 경로로 찾은 워크스페이스는 패널이 모두 이슈 폴더나 main 체크아웃 안이면 닫는다.
-	herdrStub(t, pane("w2:p1", "w2", dir)+","+pane("w2:p2", "w2", alpha), `{"workspace_id":"w2"}`)
-	cs := plan()
-	if closeWS, reason := cs.wsDecision(false); !closeWS || !strings.HasPrefix(reason, "경로 기준") {
-		t.Errorf("경로 기준 = %v %s", closeWS, reason)
-	}
-	if closeWS, reason := cs.wsDecision(true); closeWS || reason != "--keep-workspace" {
-		t.Errorf("--keep-workspace = %v %s", closeWS, reason)
-	}
-	// 밖의 패널이 하나라도 있으면 남기고, 그 패널을 까닭에 쓴다.
-	herdrStub(t, pane("w2:p1", "w2", dir)+","+pane("w2:p3", "w2", "/tmp"), `{"workspace_id":"w2"}`)
-	if closeWS, reason := plan().wsDecision(false); closeWS || !strings.Contains(reason, "w2:p3") {
-		t.Errorf("밖의 패널 = %v %s", closeWS, reason)
-	}
-	// 호출한 패널이 그 워크스페이스에 있으면 계획에 적는다.
-	os.Setenv("HERDR_PANE_ID", "w2:p1")
-	defer os.Unsetenv("HERDR_PANE_ID")
-	herdrStub(t, pane("w2:p1", "w2", dir), `{"workspace_id":"w2"}`)
-	if out := capture(t, func() { runCLI("herdr", []string{"clean", "81", "--dry-run"}) }); !strings.Contains(out, "호출한 패널도 닫힘") {
-		t.Errorf("호출한 패널 = %s", out)
-	}
-	os.Unsetenv("HERDR_PANE_ID")
-
-	// 정리하면 맨 끝에 워크스페이스를 닫고, --keep-workspace 면 닫지 않는다.
-	stub := herdrStub(t, pane("w1:p1", "w1", dir), `{"workspace_id":"w1","tokens":{"issue_tree":"`+id+`"}}`)
-	if rc := runCLI("herdr", []string{"clean", "81", "--remote", "keep"}); rc != 0 {
-		t.Fatalf("clean = %d", rc)
-	}
-	calls, _ := os.ReadFile(filepath.Join(stub, "calls"))
-	if lines := strings.Split(strings.TrimSpace(string(calls)), "\n"); lines[len(lines)-1] != "workspace close w1" {
-		t.Errorf("마지막 herdr 호출 = %q", lines[len(lines)-1])
-	}
-	dir, id = setup("82")
-	stub = herdrStub(t, pane("w1:p1", "w1", dir), `{"workspace_id":"w1","tokens":{"issue_tree":"`+id+`"}}`)
-	if rc := runCLI("herdr", []string{"clean", "82", "--remote", "keep", "--keep-workspace"}); rc != 0 {
-		t.Fatalf("clean --keep-workspace = %d", rc)
-	}
-	if calls, _ := os.ReadFile(filepath.Join(stub, "calls")); strings.Contains(string(calls), "workspace close") {
-		t.Errorf("--keep-workspace 인데 닫음: %s", calls)
-	}
-}
-
 func TestCompletion(t *testing.T) {
 	newRepo(t, "alpha-comp")
 	newRepo(t, "beta-comp")
@@ -360,7 +253,7 @@ func TestCompletion(t *testing.T) {
 		root.Execute()
 		return out.String()
 	}
-	if out := complete(""); !strings.Contains(out, "list\t") || !strings.Contains(out, "clean\t") || strings.Contains(out, "picker") || strings.Contains(out, "form-event") {
+	if out := complete(""); !strings.Contains(out, "list\t") || !strings.Contains(out, "clean\t") {
 		t.Errorf("명령 후보 = %q", out)
 	}
 	if out := complete("show", ""); !strings.Contains(out, "83-c\t#83 c · alpha-comp") {
@@ -483,51 +376,21 @@ func TestSetupExistingTree(t *testing.T) {
 	}
 }
 
-// 맨 위 명령은 tree 만 다루고 herdr 를 부르지 않는다. 워크스페이스는 issue-tree herdr 만 찾는다.
-func TestCoreSkipsHerdr(t *testing.T) {
-	noTTYStdin(t)
+// setup 은 --no-open 없이도 tree 만 만들고, clean 계획에는 tree 밖의 것이 없다.
+func TestSetupOpensNothing(t *testing.T) {
 	newRepo(t, "alpha-core")
-	stub := herdrStub(t, "", `{"workspace_id":"w9","label":"W"}`)
-	calls := func() string {
-		data, _ := os.ReadFile(filepath.Join(stub, "calls"))
-		return strings.TrimSpace(string(data))
-	}
-	// --no-open 없이도 열지 않는다.
 	if rc := runCLI("setup", []string{"186", "--repo", "alpha-core"}); rc != 0 {
 		t.Fatalf("setup = %d", rc)
-	}
-	dir := filepath.Join(worktreeDir, "186")
-	capture(t, func() {
-		runCLI("list", []string{"--json"})
-		runCLI("show", []string{"186"})
-		runCLI("session", []string{"186", "issue"})
-		runCLI("clean", []string{"186", "--dry-run", "--json"})
-	})
-	if c := calls(); c != "" {
-		t.Errorf("맨 위 명령이 herdr 를 부름: %s", c)
 	}
 	if out := capture(t, func() { runCLI("clean", []string{"186", "--dry-run"}) }); strings.Contains(out, "워크스페이스") {
 		t.Errorf("clean --dry-run 에 워크스페이스 = %s", out)
 	}
 	if rc := runCLI("setup", []string{"186", "--here", "w9:p1"}); rc != exitUsage {
-		t.Errorf("setup --here = %d, herdr setup 에만 있음", rc)
-	}
-
-	// herdr list 는 경로 기준 워크스페이스를 찾는다.
-	stub = herdrStub(t, `{"pane_id":"w9:p1","workspace_id":"w9","cwd":"`+dir+`"}`, `{"workspace_id":"w9","label":"W"}`)
-	if out := capture(t, func() { runCLI("herdr", []string{"list", "--json"}) }); !strings.Contains(out, `"how": "cwd"`) {
-		t.Errorf("herdr list --json = %s", out)
-	}
-	if calls() == "" {
-		t.Error("herdr list 가 herdr 를 안 부름")
-	}
-	// herdrMode 는 다음 명령으로 이어지지 않는다.
-	if out := capture(t, func() { runCLI("list", []string{"--json"}) }); strings.Contains(out, `"workspace"`) {
-		t.Errorf("herdr 다음 list --json = %s", out)
+		t.Errorf("setup --here = %d", rc)
 	}
 }
 
-// 설정 파일은 herdr 밖에서도 $ISSUE_TREE_CONFIG (기본 ~/.config/issue-tree/config.sh) 에서 읽는다.
+// 설정 파일은 $ISSUE_TREE_CONFIG, 없으면 ~/.config/issue-tree/config.sh 다.
 func TestCommonConfigFile(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config.sh")
 	os.WriteFile(cfg, []byte("ISSUE_TREE_RATIO=0.5\nISSUE_TREE_RIGHT_CMD=''\n"), 0o644)

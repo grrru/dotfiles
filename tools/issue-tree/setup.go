@@ -153,32 +153,11 @@ func printSetupEvent(e setupEvent) {
 	}
 }
 
-// doSetup 은 popup 의 setup 이다. 화면을 지우고 진행을 보인 뒤, 실패나 중단이 있으면 입력을 기다린다.
-// 새로 만든 worktree 가 하나라도 있으면 true.
-func doSetup(dir, num, issueRepo, branch, session string, repos []string) bool {
-	clearScreen()
-	printSetupHeader(branch, dir)
-	res := setupTree(dir, num, issueRepo, branch, session, repos, printSetupEvent)
-	next := "닫기"
-	if res.ok > 0 {
-		next = "tree 열기"
-	}
-	if res.interrupted {
-		pause("중단 · ↵ " + next)
-	} else if res.failed > 0 {
-		if res.ok == 0 {
-			next = "돌아가기"
-		}
-		pause(fmt.Sprintf("실패 %d개 · ↵ %s", res.failed, next))
-	}
-	return res.ok > 0
-}
-
-// setupOpts 의 herdr 는 `issue-tree herdr setup` 이다. 그때만 만든 뒤 워크스페이스를 연다(--no-open 이면 안 연다).
 type setupOpts struct {
-	tag, pane, here, session string
-	repos                    []string
-	noOpen, tagSet, herdr    bool
+	tag, session string
+	repos        []string
+	noOpen       bool
+	tagSet       bool
 }
 
 // setupTarget 은 setup 이 쓸 tree 폴더다. existing 이면 이미 있는 tree 이고, 아니면 새로 만들 폴더다.
@@ -236,7 +215,7 @@ func sameNumberTrees(num string) []string {
 }
 
 const setupLong = `Create the tree for <issue>, or add repositories to an existing tree. A new tree needs
-at least one --repo.%s
+at least one --repo. It doesn't open anything: Rex's New Issue Tree opens the tree.
 
 <issue> is a number, #number, or issue link; a link's <host>/<owner>/<repo> is kept as the
 tree's issue repository. Without --tag, setup adds to the issue's tree when it has exactly
@@ -247,13 +226,12 @@ number exist. --tag picks a tree or names a new one; --tag "" makes an untagged 
 Issues are told apart by repository and number, so a folder that belongs to another issue
 (another repository, or a repository on one side only) is left alone; use another --tag.`
 
-// setupCmd 는 setup 이다. herdr 면 `issue-tree herdr setup` 으로, 만든 뒤 워크스페이스를 연다.
-func setupCmd(herdr bool) *cobra.Command {
-	o := setupOpts{herdr: herdr}
+func setupCmd() *cobra.Command {
+	var o setupOpts
 	cmd := &cobra.Command{
 		Use:   "setup <issue | tree>",
 		Short: "Create a tree or add repositories to it",
-		Long:  fmt.Sprintf(setupLong, " It doesn't open anything: issue-tree herdr setup, or Rex's\nNew Issue Tree, opens the tree."),
+		Long:  setupLong,
 		Example: `  issue-tree setup 42 --tag auth --repo backend-api --repo frontend
   issue-tree setup 42-auth --repo web
   issue-tree setup https://github.com/o/r/issues/42 --repo backend-api`,
@@ -264,36 +242,21 @@ func setupCmd(herdr bool) *cobra.Command {
 			return runSetup(args[0], o)
 		},
 	}
-	if herdr {
-		cmd.Short = "Create a tree or add repositories to it, then open its workspace"
-		cmd.Long = fmt.Sprintf(setupLong, " Then open its workspace; without --repo an\nexisting tree is only opened.")
-		cmd.Example = `  issue-tree herdr setup 42 --tag auth --repo backend-api --repo frontend
-  issue-tree herdr setup 42 --tag auth --here "$HERDR_PANE_ID"
-  issue-tree herdr setup 42-auth --repo web --no-open`
-	}
 	f := cmd.Flags()
 	f.StringVar(&o.tag, "tag", "", "tree tag, appended to the folder and branch names")
 	f.StringArrayVar(&o.repos, "repo", nil, "repository to add: a name under $WORKSPACE, or a path to any repository's main checkout (repeatable)")
 	f.StringVar(&o.session, "session", "", "session folder: issue | worktree[:<repo>] | main[:<repo>] | path")
-	f.BoolVar(&o.noOpen, "no-open", false, "do not open a workspace")
-	if herdr {
-		f.StringVar(&o.here, "here", "", "turn this pane's workspace into the tree's workspace")
-		f.StringVar(&o.pane, "pane", "", "create the tree's workspace and move this pane into it")
-		cmd.MarkFlagsMutuallyExclusive("here", "pane")
-		cmd.MarkFlagsMutuallyExclusive("here", "no-open")
-		cmd.RegisterFlagCompletionFunc("here", completePanes)
-		cmd.RegisterFlagCompletionFunc("pane", completePanes)
-	} else {
-		// setup 은 원래 열지 않는다. 예전에 --no-open 을 붙여 부르던 곳을 위해 받기만 한다.
-		f.MarkHidden("no-open")
-	}
+	// 받기만 한다. 이전 issue-tree 는 이것 없이 setup 하면 herdr 워크스페이스를 열어서, 여러 버전에
+	// 같은 명령을 보내는 Rex 가 붙인다.
+	f.BoolVar(&o.noOpen, "no-open", false, "do nothing; accepted for callers of older issue-tree")
+	f.MarkHidden("no-open")
 	cmd.RegisterFlagCompletionFunc("tag", completeTags)
 	cmd.RegisterFlagCompletionFunc("repo", completeRepos)
 	cmd.RegisterFlagCompletionFunc("session", completeSetupSession)
 	return cmd
 }
 
-// runSetup 은 레포 이름과 (herdr 면) 패널을 모두 확인한 뒤에만 만든다.
+// runSetup 은 레포 이름과 세션 폴더를 모두 확인한 뒤에만 만든다.
 func runSetup(ref string, o setupOpts) error {
 	if err := needEnv(); err != nil {
 		return err
@@ -328,15 +291,6 @@ func runSetup(ref string, o setupOpts) error {
 		byName[base(p)] = p
 	}
 
-	if o.herdr {
-		if o.here != "" {
-			if _, err := hereCheck(dir, o.here); err != nil {
-				return &exitError{exitFail, err.Error()}
-			}
-		} else if o.pane != "" && paneID(o.pane) == "" {
-			return fail(exitFail, "패널 없음 · %s", o.pane)
-		}
-	}
 	if o.session != "" {
 		// 만들 worktree 까지 넣어 tree 를 만들기 전에 확인한다.
 		rows := repoRows(dir)
@@ -349,7 +303,7 @@ func runSetup(ref string, o setupOpts) error {
 	}
 	if len(picked) > 0 {
 		printSetupHeader(branch, dir)
-		// 레포 일부가 실패하거나 Ctrl-C 로 멈춰도 붙은 레포가 하나라도 있으면 이어서 연다.
+		// 레포 일부가 실패하거나 Ctrl-C 로 멈춰도 붙은 레포가 하나라도 있으면 성공이다.
 		res := setupTree(dir, num, issueRepo, branch, "", picked, printSetupEvent)
 		if res.ok+res.existed == 0 {
 			return &exitError{code: exitFail}
@@ -370,32 +324,7 @@ func runSetup(ref string, o setupOpts) error {
 		fmt.Printf("issue      %s#%s\n", r, num)
 	}
 	fmt.Printf("session    %s\n", tilde(rightCwdFor(dir)))
-	switch {
-	case !o.herdr:
-		// 여는 일은 herdr setup 이나 Rex 가 한다.
-	case o.here != "":
-		ws, p, err := attachHere(dir, o.here)
-		if err != nil {
-			return &exitError{exitFail, err.Error()}
-		}
-		printWorkspace(ws, p)
-	case !o.noOpen:
-		ws, p, err := openTree(dir, o.pane)
-		if err != nil {
-			return &exitError{exitFail, err.Error()}
-		}
-		printWorkspace(ws, p)
-	}
 	return nil
-}
-
-func cmdCreator() int {
-	if !requireEnv() {
-		pause("")
-		return 0
-	}
-	wizardNew()
-	return 0
 }
 
 // repoArg 는 --repo 값을 레포 main 체크아웃 경로로 바꾼다. $WORKSPACE 후보의 이름이나 경로를 먼저 찾고,

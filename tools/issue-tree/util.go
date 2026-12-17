@@ -11,16 +11,6 @@ import (
 	"time"
 )
 
-var safeShellWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
-
-// shellQuote 는 fzf 가 bash -c 로 실행하는 명령에 넣을 인자를 감싼다.
-func shellQuote(s string) string {
-	if s != "" && safeShellWord.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 func tilde(path string) string {
 	if homeDir != "" && strings.HasPrefix(path, homeDir+"/") {
 		return "~" + strings.TrimPrefix(path, homeDir)
@@ -68,14 +58,6 @@ func base(path string) string {
 		return path[i+1:]
 	}
 	return path
-}
-
-func namesOf(paths []string) string {
-	parts := make([]string, len(paths))
-	for i, p := range paths {
-		parts[i] = base(p)
-	}
-	return strings.Join(parts, " · ")
 }
 
 func pad(s string, w int) string {
@@ -195,4 +177,9 @@ func writeAtomic(path, content string) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// under 는 path 가 dir 이거나 그 안인지다.
+func under(path, dir string) bool {
+	return path != "" && (path == dir || strings.HasPrefix(path, dir+"/"))
 }

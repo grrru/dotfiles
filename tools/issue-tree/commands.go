@@ -12,12 +12,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type wsJSON struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	How   string `json:"how"`
-}
-
 type repoJSON struct {
 	Repo          string   `json:"repo"`
 	Worktree      string   `json:"worktree"`
@@ -30,9 +24,9 @@ type repoJSON struct {
 	Changed       []string `json:"changed,omitempty"`
 }
 
-// treeJSON 은 list·show 가 내는 tree 하나다. 여는 쪽(herdr, Rex)이 그대로 쓰도록 tree 를 열 때의 모양도
+// treeJSON 은 list·show 가 내는 tree 하나다. 여는 쪽(Rex)이 그대로 쓰도록 tree 를 열 때의 모양도
 // 싣는다: session_cwd 는 오른쪽 패널이 뜨는 폴더, right_cmd 는 거기서 띄울 명령(빈 값이면 셸만),
-// ratio 는 왼쪽 패널 너비 비율이다. workspace 는 `issue-tree herdr` 로 부를 때만 찾는다.
+// ratio 는 왼쪽 패널 너비 비율이다.
 type treeJSON struct {
 	Dir          string     `json:"dir"`
 	Name         string     `json:"name"`
@@ -45,19 +39,8 @@ type treeJSON struct {
 	RightCmd     string     `json:"right_cmd"`
 	Ratio        string     `json:"ratio"`
 	Latest       int64      `json:"latest"`
-	Workspace    *wsJSON    `json:"workspace,omitempty"`
 	Repos        []repoJSON `json:"repos"`
 	OtherEntries []string   `json:"other_entries,omitempty"`
-}
-
-// cachedLabel 은 wsLoad 가 읽어 둔 워크스페이스 이름이다.
-func cachedLabel(ws string) string {
-	for _, w := range wsState.tags {
-		if w.WorkspaceID == ws {
-			return w.Label
-		}
-	}
-	return ""
 }
 
 // collectTree 는 tree 하나의 상태다. detail 이면 레포별 브랜치·마지막 커밋 제목·바뀐 파일과 이슈 폴더의
@@ -70,11 +53,6 @@ func collectTree(dir string, detail bool) treeJSON {
 	}
 	if fi, err := os.Stat(filepath.Join(dir, trackerName)); err == nil {
 		t.Latest = fi.ModTime().Unix()
-	}
-	if herdrMode {
-		if ws, how, ok := workspaceFor(dir); ok {
-			t.Workspace = &wsJSON{ws, cachedLabel(ws), how}
-		}
 	}
 	tracked := map[string]bool{}
 	for _, r := range repoRows(dir) {
@@ -142,12 +120,11 @@ func writeJSON(v any) error {
 	return nil
 }
 
-func listCmd(herdr bool) *cobra.Command {
+func listCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List trees, most recently worked on first",
-		Long:  listLong(herdr),
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if err := needEnv(); err != nil {
@@ -163,20 +140,13 @@ func listCmd(herdr bool) *cobra.Command {
 				tagw = max(tagw, len(t.Tag))
 			}
 			for _, t := range trees {
-				dot := ""
-				if herdrMode {
-					dot = MUTED + "○" + RESET + " "
-					if t.Workspace != nil {
-						dot = GREEN + "●" + RESET + " "
-					}
-				}
 				tag := t.Tag
 				if tag == "" {
 					tag = "—"
 				}
 				when := ago(t.Latest)
 				when += strings.Repeat(" ", max(0, 10-cellWidth(when)))
-				fmt.Printf("%s%s%s%s  %s%s%s  %s%s%s  %s\n", dot, BLUE, pad("#"+t.Num, numw), RESET,
+				fmt.Printf("%s%s%s  %s%s%s  %s%s%s  %s\n", BLUE, pad("#"+t.Num, numw), RESET,
 					BOLD, pad(tag, tagw), RESET, MUTED, when, RESET, repoBadges(t))
 			}
 			return nil
@@ -186,13 +156,14 @@ func listCmd(herdr bool) *cobra.Command {
 	return cmd
 }
 
-func showCmd(herdr bool) *cobra.Command {
+func showCmd() *cobra.Command {
 	var tag string
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:               "show <tree>",
-		Short:             "Show a tree's details",
-		Long:              showLong(herdr),
+		Use:   "show <tree>",
+		Short: "Show a tree's details",
+		Long: `Show the tree's issue, branch, and session folder, then each repository's state, last
+commit, and changed files, and the other entries in the issue folder.`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeTree,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -269,14 +240,14 @@ func sessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "session <tree> [<where>]",
 		Short: "Show or set the tree's session folder",
-		Long: `Show or set the tree's session folder, where the workspace's right pane (claude agents)
-and the Claude sessions made from it start. <where> is issue | worktree[:<repo>] |
+		Long: `Show or set the tree's session folder, where the right pane (claude agents) of the
+tree's session and the Claude sessions made from it start. <where> is issue | worktree[:<repo>] |
 main[:<repo>] | a folder path, using the first repository when none is named. --default
 removes the setting so ISSUE_TREE_RIGHT_CWD applies.
 
 clean removes only sessions started inside the issue folder, so a session started in a
-main checkout stays. A workspace or session that is already open picks up the change when
-it is next made.`,
+main checkout stays. A session that is already open picks up the change when it is next
+made.`,
 		Args: cobra.RangeArgs(1, 2),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) != 1 {
@@ -329,20 +300,4 @@ it is next made.`,
 	addTreeFlags(cmd, &tag)
 	cmd.Flags().BoolVar(&reset, "default", false, "remove the session folder setting")
 	return cmd
-}
-
-func listLong(herdr bool) string {
-	if herdr {
-		return "List trees, most recently worked on first. ● marks a tree whose workspace is open."
-	}
-	return "List trees, most recently worked on first."
-}
-
-func showLong(herdr bool) string {
-	if herdr {
-		return `Show the tree's issue, workspace, branch, and session folder, then each repository's
-state, last commit, and changed files, and the other entries in the issue folder.`
-	}
-	return `Show the tree's issue, branch, and session folder, then each repository's state, last
-commit, and changed files, and the other entries in the issue folder.`
 }

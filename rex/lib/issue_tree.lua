@@ -1,5 +1,5 @@
 -- Issue trees -------------------------------------------------------------------
--- Opens an issue-tree (herdr/plugins/issue-tree) as a Rex session named after the tree
+-- Opens an issue-tree (tools/issue-tree) as a Rex session named after the tree
 -- folder: a shell in the issue folder on the left and `claude agents` in the session
 -- folder on the right, as issue-tree's list --json describes. Everything runs on the
 -- host of the session the keys are pressed in.

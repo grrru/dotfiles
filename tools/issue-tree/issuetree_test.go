@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,27 +13,23 @@ import (
 
 var testRoot string
 
-// TestMain 은 herdr 를 stub 으로 바꾸고 HOME·WORKTREE·WORKSPACE·state·git 설정을 임시 폴더로 돌려,
-// 테스트가 실제 herdr 서버나 이슈 폴더에 닿지 않게 한다.
+// TestMain 은 claude 를 stub 으로 바꾸고 HOME·WORKTREE·WORKSPACE·git 설정을 임시 폴더로 돌려,
+// 테스트가 실제 이슈 폴더나 Claude 세션에 닿지 않게 한다.
 func TestMain(m *testing.M) {
 	root, err := os.MkdirTemp("", "issuetree-test.")
 	if err != nil {
 		panic(err)
 	}
 	testRoot = root
-	stub := filepath.Join(root, "herdr-stub")
-	os.WriteFile(stub, []byte("#!/bin/sh\necho '{\"result\":{\"panes\":[],\"workspaces\":[]}}'\n"), 0o755)
 	gitcfg := filepath.Join(root, "gitconfig")
 	os.WriteFile(gitcfg, []byte("[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n"), 0o644)
-	for _, d := range []string{"home", "wt", "ws", "state"} {
+	for _, d := range []string{"home", "wt", "ws"} {
 		os.MkdirAll(filepath.Join(root, d), 0o755)
 	}
-	for _, k := range []string{"HERDR_SOCKET_PATH", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID",
-		"HERDR_PLUGIN_CONFIG_DIR", "ISSUE_TREE_RIGHT_CMD", "XDG_STATE_HOME", "ISSUE_TREE_CLAUDE_BIN",
-		"XDG_CONFIG_HOME", "ISSUE_TREE_CONFIG", "ISSUE_TREE_RATIO", "ISSUE_TREE_RIGHT_CWD"} {
+	for _, k := range []string{"ISSUE_TREE_RIGHT_CMD", "ISSUE_TREE_CLAUDE_BIN", "XDG_CONFIG_HOME",
+		"ISSUE_TREE_CONFIG", "ISSUE_TREE_RATIO", "ISSUE_TREE_RIGHT_CWD"} {
 		os.Unsetenv(k)
 	}
-	os.Setenv("HERDR_BIN_PATH", stub)
 	claudeStub := filepath.Join(root, "claude-stub")
 	os.WriteFile(claudeStub, []byte(`#!/bin/sh
 case "$1" in
@@ -48,13 +45,17 @@ esac
 	os.Setenv("HOME", filepath.Join(root, "home"))
 	os.Setenv("WORKTREE", filepath.Join(root, "wt"))
 	os.Setenv("WORKSPACE", filepath.Join(root, "ws"))
-	os.Setenv("HERDR_PLUGIN_STATE_DIR", filepath.Join(root, "state"))
 	os.Setenv("GIT_CONFIG_GLOBAL", gitcfg)
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	loadConfig()
 	code := m.Run()
 	os.RemoveAll(root)
 	os.Exit(code)
+}
+
+// doSetup 은 진행을 쓰지 않고 setupTree 를 돌린다. 새로 붙은 worktree 가 있으면 true.
+func doSetup(dir, num, issueRepo, branch, session string, repos []string) bool {
+	return setupTree(dir, num, issueRepo, branch, session, repos, func(setupEvent) {}).ok > 0
 }
 
 func mustGit(t *testing.T, dir string, args ...string) string {
@@ -115,10 +116,10 @@ func TestNames(t *testing.T) {
 	if issueSuffix("42", "") != "42" || issueSuffix("42", "a") != "42-a" {
 		t.Error("issueSuffix")
 	}
-	for dir, want := range map[string][3]string{
-		"/w/456-fix-login": {"456", "fix-login", "fix-login"}, "/w/401": {"401", "", "401"}, "/w/notes": {"", "", "notes"},
+	for dir, want := range map[string][2]string{
+		"/w/456-fix-login": {"456", "fix-login"}, "/w/401": {"401", ""}, "/w/notes": {"", ""},
 	} {
-		if got := [3]string{treeNum(dir), treeTag(dir), treeLabel(dir)}; got != want {
+		if got := [2]string{treeNum(dir), treeTag(dir)}; got != want {
 			t.Errorf("%s = %v want %v", dir, got, want)
 		}
 	}
@@ -128,11 +129,12 @@ func TestTrackerID(t *testing.T) {
 	dir := filepath.Join(worktreeDir, "1-id")
 	os.MkdirAll(dir, 0o755)
 	defer os.RemoveAll(dir)
-	// ID 줄이 없는 tracker 에 ID 를 넣으면 BRANCH 줄 바로 뒤에 온다.
+	// BRANCH 줄 뒤에 넣은 줄은 BRANCH 줄 바로 뒤에 온다.
 	os.WriteFile(filepath.Join(dir, trackerName), []byte("ISSUE_NUM=1\nBRANCH=issue/1-id\nREPO\t/r/a\t"+dir+"/a_1-id\n"), 0o644)
-	id := ensureTreeID(dir)
-	if len(id) != 16 || ensureTreeID(dir) != id {
-		t.Fatalf("ensureTreeID = %q", id)
+	id := newID()
+	trackerInsert(dir, "BRANCH", "ID="+id)
+	if len(id) != 16 || treeID(dir) != id {
+		t.Fatalf("treeID = %q, want %q", treeID(dir), id)
 	}
 	if got := trackerLines(dir); !reflect.DeepEqual(got, []string{"ISSUE_NUM=1", "BRANCH=issue/1-id", "ID=" + id, "REPO\t/r/a\t" + dir + "/a_1-id"}) {
 		t.Errorf("tracker = %q", got)
@@ -211,7 +213,7 @@ func TestSetupAndCleanScan(t *testing.T) {
 		t.Error("WORKTREE 밖 폴더는 정리하지 않는다")
 	}
 
-	doClean(cs, "keep")
+	runClean(io.Discard, cs, "keep")
 	if exists(dir) || showRef(alpha, "refs/heads/issue/20-scan") {
 		t.Error("정리 후 폴더나 브랜치가 남음")
 	}
@@ -257,7 +259,7 @@ func TestCleanStopsBackgroundSessions(t *testing.T) {
 		t.Errorf("세션은 확인 입력 대상이 아니다: %v", w)
 	}
 
-	doClean(cs, "keep")
+	runClean(io.Discard, cs, "keep")
 	data, _ := os.ReadFile(logPath)
 	want := []string{"rm aaaa1111", "rm bbbb2222", "stop bbbb2222"}
 	if got := strings.Split(strings.TrimSpace(string(data)), "\n"); !reflect.DeepEqual(got, want) {
@@ -384,25 +386,20 @@ func TestIssueMatch(t *testing.T) {
 	os.MkdirAll(bare, 0o755)
 	defer os.RemoveAll(bare)
 	os.WriteFile(filepath.Join(bare, trackerName), []byte("ISSUE_NUM=50\nBRANCH=issue/50-b\n"), 0o644)
-	s := t.TempDir()
-	formPut(s, "repos", "/r/a")
-	derive := func(issue, tag string) (formState, string) {
-		formPut(s, "issue", issue)
-		formPut(s, "tag", tag)
-		var ids []string
-		for _, r := range formRows(s) {
-			ids = append(ids, r.id)
-		}
-		return formDerive(s), strings.Join(ids, " ")
+	match := func(issue, tag string) (string, bool, string, []string) {
+		num, _ := parseIssueRef(issue)
+		repo := parseIssueRepo(issue)
+		d, isTree, why := treeFor(num, sanitizeTag(tag), repo)
+		return d, isTree, why, treesForIssue(num, repo)
 	}
 
-	// 저장소가 같으면(대소문자 무시) 기존 tree 이고, 목록에는 그 저장소의 tree 만 있다.
-	if f, ids := derive("https://EXAMPLE.com/O/R/issues/50", "x"); f.Tree != dir || f.Conflict || !strings.Contains(ids, "tree:"+dir) || strings.Contains(ids, "tree:"+bare) {
-		t.Errorf("같은 저장소: %+v %s", f, ids)
+	// 저장소가 같으면(대소문자 무시) 기존 tree 이고, 그 이슈의 tree 는 그 저장소의 것만이다.
+	if d, isTree, _, same := match("https://EXAMPLE.com/O/R/issues/50", "x"); d != dir || !isTree || !reflect.DeepEqual(same, []string{dir}) {
+		t.Errorf("같은 저장소: %s %v %v", d, isTree, same)
 	}
 	// 번호만 넣으면 저장소 없는 tree 만 같은 이슈다.
-	if f, ids := derive("50", "b"); f.Tree != bare || f.Conflict || strings.Contains(ids, "tree:"+dir) {
-		t.Errorf("번호만 · 저장소 없는 tree: %+v %s", f, ids)
+	if d, isTree, _, same := match("50", "b"); d != bare || !isTree || !reflect.DeepEqual(same, []string{bare}) {
+		t.Errorf("번호만 · 저장소 없는 tree: %s %v %v", d, isTree, same)
 	}
 	// 저장소가 다르거나 한쪽에만 있으면 같은 태그는 폴더 충돌이다.
 	for _, c := range [][3]string{
@@ -410,52 +407,13 @@ func TestIssueMatch(t *testing.T) {
 		{"50", "x", "example.com/o/r#50"},
 		{"https://example.com/o/r/issues/50", "b", "저장소 없는 #50"},
 	} {
-		if f, _ := derive(c[0], c[1]); !f.Conflict || f.ready() || f.Tree != "" || !strings.Contains(f.ConflictWhy, c[2]) {
-			t.Errorf("%s 태그 %s: %+v", c[0], c[1], f)
+		if _, isTree, why, _ := match(c[0], c[1]); isTree || !strings.Contains(why, c[2]) {
+			t.Errorf("%s 태그 %s: %v %q", c[0], c[1], isTree, why)
 		}
 	}
-	// 태그가 다르면 새 tree 이고, 다른 이슈의 tree 는 목록에 없다.
-	if f, ids := derive("https://example.com/z/w/issues/50", "y"); f.Conflict || f.Tree != "" || !f.ready() || strings.Contains(ids, "tree:") {
-		t.Errorf("다른 저장소 다른 태그: %+v %s", f, ids)
-	}
-}
-
-func TestFormRows(t *testing.T) {
-	s := t.TempDir()
-	formPut(s, "step", "issue")
-	ids := func() []string {
-		var out []string
-		for _, r := range formRows(s) {
-			out = append(out, r.id)
-		}
-		return out
-	}
-	if got := ids(); !reflect.DeepEqual(got, []string{"issue", "tag", "repos", "session", "go"}) {
-		t.Errorf("빈 폼 = %v", got)
-	}
-	dir := filepath.Join(worktreeDir, "30-old")
-	os.MkdirAll(dir, 0o755)
-	defer os.RemoveAll(dir)
-	os.WriteFile(filepath.Join(dir, trackerName), []byte("ISSUE_NUM=30\nBRANCH=issue/30-old\n"), 0o644)
-	formPut(s, "issue", "30")
-	if got := ids(); !reflect.DeepEqual(got, []string{"issue", "tag", "tree:" + dir, "repos", "session", "go"}) {
-		t.Errorf("기존 tree 가 있는 이슈 = %v", got)
-	}
-	if formIndex(s, "go") != "6" {
-		t.Errorf("go 위치 = %s", formIndex(s, "go"))
-	}
-	formCommit(s, "tag", "old")
-	if f := formDerive(s); f.Tree != dir || f.Branch != "issue/30-old" || f.ready() || f.IssueRepo != "" {
-		t.Errorf("같은 태그는 기존 tree 에 더한다: %+v", f)
-	}
-	// 저장소 없는 tree 에 링크로 주면 다른 이슈라 충돌이고, 저장소를 지정한 뒤에는 그 링크로 찾는다.
-	formPut(s, "issue", "https://example.com/o/r/issues/30")
-	if f := formDerive(s); f.Tree != "" || !f.Conflict || f.IssueRepo != "example.com/o/r" {
-		t.Errorf("링크로 입력한 이슈 저장소: %+v", f)
-	}
-	setIssueRepo(dir, "example.com/o/r")
-	if f := formDerive(s); f.Tree != dir || f.Conflict || f.IssueRepo != "example.com/o/r" {
-		t.Errorf("저장소를 지정한 tree: %+v", f)
+	// 태그가 다르면 새 tree 이고, 다른 이슈의 tree 는 같은 이슈가 아니다.
+	if _, isTree, why, same := match("https://example.com/z/w/issues/50", "y"); isTree || why != "" || len(same) != 0 {
+		t.Errorf("다른 저장소 다른 태그: %v %q %v", isTree, why, same)
 	}
 }
 
@@ -473,7 +431,7 @@ func TestSessionCwd(t *testing.T) {
 	tracker := filepath.Join(dir, trackerName)
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	os.Chtimes(tracker, old, old)
-	if err := setSessionCwd(dir, resolveSession("path:"+wt, dir, repoRows(dir))); err != nil {
+	if err := setSessionCwd(dir, wt); err != nil {
 		t.Fatal(err)
 	}
 	if got := rightCwdFor(dir); got != wt {
@@ -496,7 +454,7 @@ func TestSessionCwd(t *testing.T) {
 		t.Errorf("없는 폴더 = %s", got)
 	}
 	setSessionCwd(dir, "")
-	if trackerGet(dir, "SESSION_CWD") != "" || sessionKey("", dir, repoRows(dir)) != "default" {
+	if trackerGet(dir, "SESSION_CWD") != "" {
 		t.Errorf("기본값으로 되돌리기: %v", trackerLines(dir))
 	}
 
@@ -529,31 +487,5 @@ func TestSetupSessionFlag(t *testing.T) {
 	}
 	if got := trackerGet(dir, "SESSION_CWD"); got != repoRows(dir)[0].Worktree {
 		t.Errorf("SESSION_CWD = %q", got)
-	}
-}
-
-func TestFormSession(t *testing.T) {
-	alpha := newRepo(t, "alpha-form")
-	s := t.TempDir()
-	formPut(s, "issue", "62")
-	formPut(s, "tag", "a")
-	formPut(s, "repos", alpha)
-	formPut(s, "session", "main:"+alpha)
-	if f := formDerive(s); !f.SessionSet || f.Session != alpha {
-		t.Errorf("세션 = %+v", f)
-	}
-	// 태그를 바꾸면 같은 키가 새 폴더를 가리킨다.
-	formPut(s, "session", "issue")
-	formCommit(s, "tag", "b")
-	if f := formDerive(s); f.Session != filepath.Join(worktreeDir, "62-b") {
-		t.Errorf("태그 변경 뒤 세션 = %s", f.Session)
-	}
-	formPut(s, "session", "path:"+testRoot)
-	if f := formDerive(s); f.Session != testRoot || sessionKey(testRoot, f.Dir, f.sessionRows()) != "path:"+testRoot {
-		t.Errorf("직접 입력 = %s", f.Session)
-	}
-	formPut(s, "session", "default")
-	if f := formDerive(s); !f.SessionSet || f.Session != "" {
-		t.Errorf("기본값 = %+v", f)
 	}
 }

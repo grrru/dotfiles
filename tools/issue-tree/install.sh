@@ -1,24 +1,15 @@
 #!/usr/bin/env bash
-# issue-tree 플러그인을 빌드하고 herdr 에 링크한다. 다시 실행해도 되므로 코드를 받은 뒤에도 이것을 실행한다.
-#
-#   ./install.sh           빌드 후 링크
-#   ./install.sh --build   빌드만
+# issue-tree 를 빌드하고 ~/.local/bin 에 링크한다. 다시 실행해도 되므로 코드를 받은 뒤에도 이것을 실행한다.
 #
 # Go 는 go.mod 의 go 버전 이상인 것을 ISSUE_TREE_GO, PATH 의 go, ~/sdk/go*/bin/go, /usr/local/go/bin/go
 # 순서로 찾는다. 셸의 GOROOT 가 다른 버전을 가리켜도 찾은 Go 가 자기 GOROOT 를 쓰도록 GOROOT 를 지우고,
 # 모자란 toolchain 을 내려받지 않도록 GOTOOLCHAIN=local 로 둔다.
 set -euo pipefail
 
-usage() { echo "usage: $0 [--build]" >&2; }
-build_only=0
-case "${1:-}" in
-"") ;;
---build) build_only=1 ;;
-*)
-  usage
+if [ $# -gt 0 ]; then
+  echo "usage: $0" >&2
   exit 2
-  ;;
-esac
+fi
 
 cd "$(dirname "$0")"
 dir="$(pwd -P)"
@@ -87,7 +78,7 @@ if [ -z "$go_bin" ]; then
   exit 1
 fi
 
-# 실행 중인 popup 과 hook 이 쓰던 바이너리를 건드리지 않도록 새 파일로 빌드한 뒤 바꿔 넣는다.
+# 실행 중인 issue-tree 가 쓰던 바이너리를 건드리지 않도록 새 파일로 빌드한 뒤 바꿔 넣는다.
 trap 'rm -f .issue-tree.new' EXIT
 if ! "$go_bin" build -o .issue-tree.new .; then
   echo "$FAIL 빌드 실패 · $go_ver · $(show "$go_bin")" >&2
@@ -95,18 +86,6 @@ if ! "$go_bin" build -o .issue-tree.new .; then
 fi
 mv -f .issue-tree.new issue-tree
 echo "$OK 빌드 · $go_ver · $(show "$go_bin")"
-
-[ "$build_only" = 1 ] && exit 0
-
-if ! command -v herdr >/dev/null 2>&1; then
-  echo "$FAIL herdr 없음 · 빌드만 함" >&2
-  exit 1
-fi
-if ! herdr plugin link "$dir" >/dev/null; then
-  echo "$FAIL 링크 실패 · $(show "$dir")" >&2
-  exit 1
-fi
-echo "$OK 링크 · $(show "$dir")"
 
 bin_dir="$HOME/.local/bin"
 mkdir -p "$bin_dir"
@@ -120,17 +99,9 @@ case ":$PATH:" in
 *) echo "$WARN $(show "$bin_dir") 이 PATH 에 없음" ;;
 esac
 
-fzf_ver="$(fzf --version 2>/dev/null | awk 'NR == 1 { print $1 }')" || fzf_ver=""
-if [ -z "$fzf_ver" ]; then
-  echo "$WARN fzf 없음 · 0.58 이상 필요"
-elif ! version_at_least "$fzf_ver" 0.58; then
-  echo "$WARN fzf $fzf_ver · 0.58 이상 필요"
-fi
-
-plugin_id="$(awk -F'"' '$1 ~ /^id *= *$/ { print $2; exit }' herdr-plugin.toml)"
-cfg="$(herdr plugin config-dir "$plugin_id" 2>/dev/null)" || cfg=""
+cfg="${ISSUE_TREE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/issue-tree/config.sh}"
 for name in WORKTREE WORKSPACE; do
-  if [ -z "${!name:-}" ] && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?$name=" "$cfg/config.sh" 2>/dev/null; then
-    echo "$WARN $name 없음 · herdr 서버 환경이나 $(show "$cfg")/config.sh 에 지정"
+  if [ -z "${!name:-}" ] && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?$name=" "$cfg" 2>/dev/null; then
+    echo "$WARN $name 없음 · 환경 변수나 $(show "$cfg") 에 지정"
   fi
 done

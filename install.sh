@@ -36,6 +36,7 @@ Targets:
   bash     Install the bash-to-zsh bridge only
   zsh      Install oh-my-zsh + Powerlevel10k setup only
   config   Link application configs only
+  tools    Build the CLIs in tools/ (issue-tree) and link them to ~/.local/bin
   macos    Install macOS LaunchAgents only (no-op elsewhere)
   help     Show this help
 EOF
@@ -952,7 +953,7 @@ link_herdr_config() {
   link_path "$DOTFILES_DIR/herdr/scripts" "$herdr_dir/scripts"
 }
 
-# Only init.lua is linked, so anything else Rex keeps in ~/.config/rex stays local.
+# Only init.lua and lib are linked, so anything else Rex keeps in ~/.config/rex stays local.
 link_rex_config() {
   local rex_dir="$CONFIG_DIR/rex"
 
@@ -1036,6 +1037,9 @@ main() {
     ;;
   config)
     install_configs
+    ;;
+  tools)
+    "$DOTFILES_DIR/tools/issue-tree/install.sh"
     ;;
   macos)
     install_macos_keymap

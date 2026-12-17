@@ -23,6 +23,7 @@ repository.
 | `./install.sh bash` | Bash-to-Zsh hand-off only |
 | `./install.sh zsh` | oh-my-zsh, Powerlevel10k, zsh-autosuggestions |
 | `./install.sh config` | Link Neovim, Claude Code, and (when installed) Ghostty, herdr, Rex |
+| `./install.sh tools` | Build `tools/issue-tree` and link it to `~/.local/bin` (needs Go) |
 | `./install.sh macos` | Keymap LaunchAgent (macOS only) |
 
 `--user <name>` installs the user-level files for another account, which must be able to
