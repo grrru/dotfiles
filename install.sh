@@ -962,6 +962,7 @@ link_rex_config() {
   fi
 
   link_path "$DOTFILES_DIR/rex/init.lua" "$rex_dir/init.lua"
+  link_path "$DOTFILES_DIR/rex/lib" "$rex_dir/lib"
 }
 
 install_configs() {

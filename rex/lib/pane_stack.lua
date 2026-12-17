@@ -9,8 +9,8 @@
 --   shift+cmd+l   pick a terminal of this pane's stack. On a pane without a stack,
 --                 pick a detached terminal of the session (say, from a stack whose
 --                 shown terminal exited) and bring it back beside this pane.
---   shift+cmd+m   pick another pane of this session (any tab) and take it, or the
---                 stack it shows, into this pane's stack
+--   shift+cmd+m   pick a terminal of this session (another pane in any tab, or any
+--                 terminal of another stack) and take just that one into this stack
 --   shift+cmd+u   take this terminal out of its stack into a pane of its own beside
 --                 the stack
 -- The shown terminal's label reads "⧉ 2/3 nvim". Stacks are saved per session in
@@ -257,25 +257,34 @@ function stack_actions.exiting(api, stacks, blocks, cur)
 	stack_relabel(api, st, to)
 end
 
--- Pick another pane of this session, in any tab, and take it into this pane's stack
--- after the shown terminal. A pane that shows a stack brings its whole stack along.
+-- Pick a terminal of this session and take it into this pane's stack after the shown
+-- terminal. The list has the other panes of every tab and, for a pane that shows a
+-- stack, every terminal of that stack, hidden ones included. Only the chosen terminal
+-- moves: if it was shown in another stack's slot, that stack's next terminal takes the
+-- slot, as herdr's pane-stack adopt does.
 function stack_actions.add(api, stacks, blocks, cur)
 	if not blocks[cur] or blocks[cur].placement ~= "placed" then
 		return
 	end
+	local mine = stack_of(stacks, cur)
 	local items = {}
+	local function item(id, detail)
+		items[#items + 1] = { id = id, title = api.name(id), subtitle = api.cwd(id), detail = detail, icon = "terminal" }
+	end
 	for n, tab in ipairs(api.tabs()) do
 		for _, id in ipairs(tab.blocks) do
 			local b = blocks[id]
 			if id ~= cur and b and b.creator_name == "com.superlogical.terminal" then
 				local other = stack_of(stacks, id)
-				items[#items + 1] = {
-					id = id,
-					title = other and ("%s  (stack of %d)"):format(api.name(id), #other.members) or api.name(id),
-					subtitle = api.cwd(id),
-					detail = ("tab %d"):format(n),
-					icon = "terminal",
-				}
+				if not other then
+					item(id, ("tab %d"):format(n))
+				elseif other ~= mine then
+					for k, m in ipairs(other.members) do
+						if blocks[m.id] then
+							item(m.id, ("tab %d · stack %d/%d%s"):format(n, k, #other.members, m.id == id and " shown" or ""))
+						end
+					end
+				end
 			end
 		end
 	end
@@ -284,7 +293,7 @@ function stack_actions.add(api, stacks, blocks, cur)
 	end
 	local choice = rex.ui.pick({
 		title = "Add to pane stack",
-		placeholder = "Take a pane into this pane's stack",
+		placeholder = "Take a terminal into this pane's stack",
 		items = items,
 	})
 	if not choice or choice == cur or not blocks[choice] then
@@ -295,21 +304,21 @@ function stack_actions.add(api, stacks, blocks, cur)
 		st, i = { members = { { id = cur, label = blocks[cur].label } } }, 1
 		stacks[#stacks + 1] = st
 	end
-	local incoming = { { id = choice, label = blocks[choice].label } }
-	local other = stack_of(stacks, choice)
+	local incoming = { id = choice, label = blocks[choice].label }
+	local other, j = stack_of(stacks, choice)
 	if other then
-		incoming = other.members
-		for k, s in ipairs(stacks) do
-			if s == other then
-				table.remove(stacks, k)
-				break
-			end
+		incoming = table.remove(other.members, j)
+		if blocks[choice].placement == "placed" and #other.members > 0 then
+			-- It was shown: the other stack's next terminal takes its slot.
+			local to = other.members[(j - 1) % #other.members + 1].id
+			api.show(choice, to)
+			stack_relabel(api, other, to)
 		end
 	end
-	api.detach(choice)
-	for k, m in ipairs(incoming) do
-		table.insert(st.members, i + k, m)
+	if blocks[choice].placement == "placed" and not (other and #other.members > 0) then
+		api.detach(choice)
 	end
+	table.insert(st.members, i + 1, incoming)
 	api.focus(cur)
 	stack_relabel(api, st, cur)
 end
