@@ -9,9 +9,9 @@
 --                 stack, the app's usual Close (the palette also has "Pane Stack:
 --                 Close and Show Next", which does nothing outside a stack)
 --   shift+cmd+l   pick a terminal of this pane's stack. On a pane without a stack,
---                 pick a detached terminal of the session and bring it back: a
---                 terminal of a stack whose slot closed goes back to that slot,
---                 any other one goes beside this pane.
+--                 pick a detached terminal of the session that no shown stack
+--                 holds and bring it back: a terminal of a stack whose slot closed
+--                 goes back to that slot, any other one goes beside this pane.
 --   shift+cmd+m   pick a terminal of this session (another pane in any tab, or any
 --                 terminal of another stack) and take just that one into this stack
 --   shift+cmd+u   take this terminal out of its stack into a pane of its own beside
@@ -302,6 +302,24 @@ local function shown_member(st, blocks)
 	end
 end
 
+-- Detached terminals a pane without a stack can bring back, mapped to whether they
+-- belong to a stack whose slot closed. Hidden members of a stack still shown in its
+-- slot are left out: placing one elsewhere would show two terminals of that stack.
+local function returnable(stacks, blocks)
+	local found = {}
+	for id, b in pairs(blocks) do
+		if b.placement == "detached" and b.creator_name == "com.superlogical.terminal" then
+			local st = stack_of(stacks, id)
+			if not st then
+				found[id] = false
+			elseif st.slot and not shown_member(st, blocks) then
+				found[id] = true
+			end
+		end
+	end
+	return found
+end
+
 -- Drops terminals that closed, and dissolves stacks left with fewer than two, giving
 -- the last terminal its own label back. A stack whose slot closed (no member shown)
 -- is kept while it remembers the slot, even with one terminal, so shift+cmd+l can put
@@ -553,18 +571,14 @@ function stack_actions.pick(api, stacks, blocks, cur)
 			}
 		end
 	else
-		for id, b in pairs(blocks) do
-			if b.placement == "detached" and b.creator_name == "com.superlogical.terminal" then
-				local other = stack_of(stacks, id)
-				local orphaned = other and other.slot and not shown_member(other, blocks)
-				items[#items + 1] = {
-					id = id,
-					title = ("%s  (%s)"):format(api.name(id), b.label),
-					subtitle = api.cwd(id),
-					detail = orphaned and "back to its closed slot" or nil,
-					icon = "terminal",
-				}
-			end
+		for id, orphaned in pairs(returnable(stacks, blocks)) do
+			items[#items + 1] = {
+				id = id,
+				title = ("%s  (%s)"):format(api.name(id), blocks[id].label),
+				subtitle = api.cwd(id),
+				detail = orphaned and "back to its closed slot" or nil,
+				icon = "terminal",
+			}
 		end
 		if #items == 0 then
 			return
@@ -648,4 +662,4 @@ host_action({
 rex.bind("cmd+w", "stack_close_or_close")
 
 -- For `rex do` scripts, such as rex/tests/pane_stack_test.sh.
-return { stack_api = stack_api, stack_load = stack_load, slot_of = slot_of }
+return { stack_api = stack_api, stack_load = stack_load, slot_of = slot_of, returnable = returnable }

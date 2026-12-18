@@ -122,6 +122,22 @@ local st = ps.stack_load()['$sid'][1]
 return api.restore('$N5', st.slot, api.blocks())" --json) >"$work/restore2" 2>&1
 check "rebuilt slot has its place and ratio" "$(shape)" "h0.40(v0.50($(short "$A"),$(short "$C")),$(short "$N5"))"
 
+# 6. From a pane without a stack, shift+cmd+l offers a detached terminal of no stack,
+#    but not the hidden member of a stack shown in another pane.
+act stack_new "$C"
+D=$(rex api call session.new_block "{\"session_id\":\"$sid\",\"flavor\":\"com.superlogical.terminal.shell\"}" | json "d['block_id']")
+sleep 1
+offered=$(rex do -s "$sid" -e "
+package.path = '$work/?.lua'
+local ps = require('lib.pane_stack')
+local ids = {}
+for id in pairs(ps.returnable(ps.stack_load()['$sid'] or {}, ps.stack_api('$sid').blocks())) do
+	ids[#ids + 1] = id:sub(-4)
+end
+table.sort(ids)
+return table.concat(ids, ',')" 2>&1 | tr -d '"')
+check "detached list skips a shown stack's hidden member" "$offered" "$(short "$D")"
+
 echo
 [ "$fails" -eq 0 ] && echo "all passed" || echo "$fails failed"
 exit "$fails"
