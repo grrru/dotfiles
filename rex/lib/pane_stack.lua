@@ -581,6 +581,10 @@ function stack_actions.pick(api, stacks, blocks, cur)
 			}
 		end
 		if #items == 0 then
+			rex.ui.pick({
+				title = "Pane stack",
+				items = { { id = "none", title = "No pane stack here" } },
+			})
 			return
 		end
 	end

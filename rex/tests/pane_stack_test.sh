@@ -138,6 +138,14 @@ table.sort(ids)
 return table.concat(ids, ',')" 2>&1 | tr -d '"')
 check "detached list skips a shown stack's hidden member" "$offered" "$(short "$D")"
 
+# 7. shift+cmd+l with no stack and nothing to bring back shows a notice instead of a
+#    list (rex.ui.pick answers nothing under rex do), and leaves the lock free.
+rex api call block.close "{\"session_id\":\"$sid\",\"block_id\":\"$D\"}" >/dev/null
+sleep 0.5
+act stack_pick "$A"
+lock=$([ -e "$REX_PANE_STACK_DIR/pane-stack.json.lock" ] && echo held || echo free)
+check "stack_pick with nothing to show leaves the lock free" "$lock" free
+
 echo
 [ "$fails" -eq 0 ] && echo "all passed" || echo "$fails failed"
 exit "$fails"
