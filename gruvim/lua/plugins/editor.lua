@@ -335,13 +335,6 @@ return {
         desc = "Keymaps",
       },
       {
-        "<leader>sm",
-        function()
-          Snacks.picker.marks()
-        end,
-        desc = "Marks",
-      },
-      {
         "<leader>su",
         function()
           Snacks.picker.undo()
