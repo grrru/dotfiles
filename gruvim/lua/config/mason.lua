@@ -14,7 +14,7 @@ return {
     "lua-language-server",
     "marksman",
     "ruff",
-    "taplo",
+    "tombi",
     "vtsls",
     "yaml-language-server",
     "kotlin-lsp",
