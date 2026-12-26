@@ -20,10 +20,6 @@ It writes one file per tool, rewritten on every run:
 | `ghostty/theme.local` | Ghostty, reloaded through AppleScript on macOS |
 | `~/.theme_mode` | Neovim, through a file watcher |
 | `theme` in `~/.claude/settings.json` | Claude Code at startup; `auto` also follows the toggle in running sessions |
-| `name` in `herdr/config.toml` | herdr server and clients |
-
-While a herdr client runs, the toggle also runs on the saved herdr machines in
-`THEME_HERDR_MACHINES`.
 
 ## Per-machine themes
 

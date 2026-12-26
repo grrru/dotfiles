@@ -62,9 +62,8 @@ local to the current buffer or `<leader>sk` to search all mappings.
 ## Sidekick
 
 Sidekick sends files, lines, and selections to an AI CLI such as Claude Code
-(`<leader>at`, `<leader>al`, `<leader>af`, `<leader>av`). Inside herdr or Rex the CLI runs
-in a pane of the multiplexer (`lua/config/sidekick_herdr.lua`, `sidekick_rex.lua`);
-elsewhere in a Neovim terminal.
+(`<leader>at`, `<leader>al`, `<leader>af`, `<leader>av`). Inside Rex the CLI runs
+in a Rex pane (`lua/config/sidekick_rex.lua`); elsewhere in a Neovim terminal.
 
 - With exactly one agent in Neovim's tab, sends go straight to it; otherwise a picker asks.
 - `<leader>aa` focuses the agent's pane.

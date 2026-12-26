@@ -1,7 +1,7 @@
 -- Pane stacks -------------------------------------------------------------------
--- Several terminals take turns in one pane slot, like herdr/plugins/pane-stack: the
--- rest of the tab stays put while the slot switches between them. Terminals that are
--- not shown are detached: they keep running, but no window shows them.
+-- Several terminals take turns in one pane slot: the rest of the tab stays put while the
+-- slot switches between them. Terminals that are not shown are detached: they keep
+-- running, but no window shows them.
 --   shift+cmd+o   add a shell (same directory) to this pane's stack and show it
 --   shift+cmd+j   show the stack's next terminal, wrapping around
 --   shift+cmd+k   show the stack's previous terminal
@@ -484,7 +484,7 @@ function stack_actions.close(api, stacks, _, cur)
 end
 
 -- A terminal shown in another stack's slot leaves that slot to that stack's next
--- terminal, as herdr's pane-stack adopt does.
+-- terminal.
 function stack_actions.add(api, stacks, blocks, cur)
 	if not blocks[cur] or blocks[cur].placement ~= "placed" then
 		return

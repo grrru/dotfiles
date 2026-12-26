@@ -3,7 +3,7 @@
 -- Rex's require looks only in this file's directory, so ~/.config/rex/lib links to
 -- rex/lib too.
 
--- ctrl+a prefix, as in tmux and herdr -------------------------------------------
+-- ctrl+a prefix, as in tmux -----------------------------------------------------
 --   ctrl+a h/j/k/l   focus the pane in that direction
 --   ctrl+a H/J/K/L   move the pane in that direction
 --   ctrl+a -         split below

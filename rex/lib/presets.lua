@@ -1,5 +1,5 @@
 -- Pane presets ---------------------------------------------------------------
--- Rearrange the panes of the focused pane's tab, like herdr/scripts/pane-layout.sh:
+-- Rearrange the panes of the focused pane's tab:
 --   even           every pane side by side, equal widths
 --   two            2 panes side by side, the focused one 65%, the other 35%
 --   three [size]   3 panes: left top and bottom, plus one on the right (65:35).
@@ -156,7 +156,7 @@ for _, l in ipairs(layouts) do
 	})
 end
 
--- Layout presets on the herdr keys (they also stay in the command palette):
+-- Layout preset keys (they also stay in the command palette):
 --   ctrl+a alt+1   even
 --   ctrl+a alt+2   two (65:35)
 --   ctrl+a alt+3   three, bottom-left 30%

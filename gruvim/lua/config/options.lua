@@ -8,12 +8,9 @@ opt.expandtab = true
 -- A Rex session on a remote host runs its shell on that host without ssh, so Neovim
 -- sees no SSH_TTY, never turns on OSC 52, and the host has no clipboard tool.
 local rex_remote = vim.env.TERM_PROGRAM == "rex" and vim.fn.has("mac") == 0
-if vim.env.HERDR_ENV == "1" or rex_remote then
-  -- Herdr forwards OSC 52 writes from its panes to the outer terminal, but Neovim
-  -- cannot detect OSC 52 support inside a Herdr pane and ends up with no clipboard.
+if rex_remote then
   -- Yank over OSC 52, and paste the last yank instead of asking the terminal for
-  -- its clipboard: over ssh the OSC 52 answer can arrive in pieces and end up as
-  -- typed keys.
+  -- its clipboard: the OSC 52 answer can arrive in pieces and end up as typed keys.
   local osc52 = require("vim.ui.clipboard.osc52")
   local last = {} ---@type table<string, {[1]:string[], [2]:string}>
   local function copy(reg)
@@ -29,7 +26,7 @@ if vim.env.HERDR_ENV == "1" or rex_remote then
     end
   end
   vim.g.clipboard = {
-    name = rex_remote and "rex-osc52" or "herdr-osc52",
+    name = "rex-osc52",
     copy = { ["+"] = copy("+"), ["*"] = copy("*") },
     paste = { ["+"] = paste("+"), ["*"] = paste("*") },
   }

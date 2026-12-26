@@ -2,7 +2,7 @@
 -- Agents running in Rex panes ("blocks" in the rex CLI) become sidekick sessions, text is
 -- typed into their pane through the rex CLI, and new sessions open in a Rex split next to
 -- Neovim. plugins/ai.lua registers it only when Neovim runs inside a Rex pane (REX_BLOCK
--- set) and not inside Herdr, whose backend wins when both are present.
+-- set).
 --
 -- Rex has no agent list: a pane counts as an agent when its foreground process is one of
 -- sidekick's tools, matched by the basename of the tool's command (claude, codex, agy, ...).
