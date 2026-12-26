@@ -4,14 +4,9 @@ set -e
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ORIGINAL_HOME="$HOME"
-ORIGINAL_SHELL="${SHELL:-}"
 
 command_exists() {
   command -v "$1" &>/dev/null
-}
-
-default_shell_name() {
-  basename "${TARGET_SHELL:-${SHELL:-}}"
 }
 
 zsh_rc_path() {
@@ -66,25 +61,6 @@ resolve_user_home() {
   echo "$home"
 }
 
-resolve_user_shell() {
-  local user="$1"
-  local shell=""
-
-  if command_exists dscl; then
-    shell="$(dscl . -read "/Users/$user" UserShell 2>/dev/null | awk '{print $2}')"
-  fi
-
-  if [ -z "$shell" ] && command_exists getent; then
-    shell="$(getent passwd "$user" | cut -d: -f7)"
-  fi
-
-  if [ -z "$shell" ] && [ "$user" = "$(id -un)" ]; then
-    shell="$ORIGINAL_SHELL"
-  fi
-
-  echo "${shell:-${SHELL:-}}"
-}
-
 parse_args() {
   TARGET_USER="$(id -un)"
   target="all"
@@ -120,13 +96,6 @@ chown_target_path() {
   fi
 
   sudo chown -R "$TARGET_USER" "$path"
-}
-
-ensure_gruvim_source() {
-  if [ ! -d "$DOTFILES_DIR/gruvim" ]; then
-    echo "gruvim config not found at $DOTFILES_DIR/gruvim"
-    exit 1
-  fi
 }
 
 NVIM_MIN_VERSION="${NVIM_MIN_VERSION:-0.12.0}"
@@ -331,18 +300,7 @@ github_release_json() {
 }
 
 download_file() {
-  local url="$1"
-  local destination="$2"
-
-  if command_exists curl; then
-    curl --fail --silent --show-error --location --retry 3 \
-      --output "$destination" "$url"
-  elif command_exists wget; then
-    wget --quiet --tries=3 --output-document="$destination" "$url"
-  else
-    echo "curl or wget is required to download $url." >&2
-    return 1
-  fi
+  curl --fail --silent --show-error --location --retry 3 --output "$2" "$1"
 }
 
 verify_sha256() {
@@ -350,15 +308,7 @@ verify_sha256() {
   local expected="$2"
   local actual
 
-  if command_exists sha256sum; then
-    actual="$(sha256sum "$file" | awk '{print $1}')"
-  elif command_exists shasum; then
-    actual="$(shasum -a 256 "$file" | awk '{print $1}')"
-  else
-    echo "No SHA-256 tool found; cannot verify $file." >&2
-    return 1
-  fi
-
+  actual="$(sha256sum "$file" | awk '{print $1}')"
   if [ "$actual" != "$expected" ]; then
     echo "SHA-256 verification failed for $file." >&2
     return 1
@@ -608,24 +558,6 @@ configure_gh_dnf_repository() (
   sudo install -m 644 "$repo_file" /etc/yum.repos.d/gh-cli.repo
 )
 
-install_gh_dnf() {
-  if [ "${GH_PACKAGE_SOURCE_READY:-0}" != 1 ]; then
-    configure_gh_dnf_repository
-  fi
-  sudo dnf install -y gh
-}
-
-prepare_gh_package_source() {
-  case "$PACKAGE_MANAGER" in
-  dnf)
-    if command_exists curl || command_exists wget; then
-      configure_gh_dnf_repository
-      GH_PACKAGE_SOURCE_READY=1
-    fi
-    ;;
-  esac
-}
-
 install_gh() {
   if command_exists gh; then
     return
@@ -633,7 +565,10 @@ install_gh() {
 
   case "$PACKAGE_MANAGER" in
   brew) install_brew_formula gh ;;
-  dnf) install_gh_dnf ;;
+  dnf)
+    configure_gh_dnf_repository
+    sudo dnf install -y gh
+    ;;
   esac
 
   hash -r
@@ -712,7 +647,6 @@ install_dependencies() {
 
   prepend_user_bin_to_path
   move_path_entry "$HOME/.local/share/nvim/mason/bin" end
-  run_dependency_step "GitHub CLI package source preflight" prepare_gh_package_source
   run_dependency_step "Base packages ($PACKAGE_MANAGER)" install_core_dependencies
   run_dependency_step "fd ($PACKAGE_MANAGER)" install_fd
   run_dependency_step "fzf ($PACKAGE_MANAGER, upstream fallback when too old)" install_fzf
@@ -746,38 +680,22 @@ install_oh_my_zsh() {
   chown_target_path "$HOME/.oh-my-zsh"
 }
 
-install_powerlevel10k() {
-  local dest="$HOME/.oh-my-zsh/custom/themes/powerlevel10k"
+# Clones the oh-my-zsh theme or plugin $1 into custom/<$2>.
+install_zsh_addon() {
+  local repository="$1"
+  local dest="$HOME/.oh-my-zsh/custom/$2"
+  local name="${2##*/}"
 
   if [ ! -d "$HOME/.oh-my-zsh" ]; then
-    echo "oh-my-zsh not installed. Skipping powerlevel10k."
+    echo "oh-my-zsh not installed. Skipping $name."
     return
   fi
 
   if [ -d "$dest" ]; then
-    echo "powerlevel10k already installed, skipping."
+    echo "$name already installed, skipping."
   else
-    echo "Installing powerlevel10k..."
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$dest"
-  fi
-
-  # Prompt style/colors live in zsh/p10k.zsh and are linked to ~/.p10k.zsh.
-  chown_target_path "$dest"
-}
-
-install_zsh_autosuggestions() {
-  local dest="$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
-
-  if [ ! -d "$HOME/.oh-my-zsh" ]; then
-    echo "oh-my-zsh not installed. Skipping zsh-autosuggestions."
-    return
-  fi
-
-  if [ -d "$dest" ]; then
-    echo "zsh-autosuggestions already installed, skipping."
-  else
-    echo "Installing zsh-autosuggestions..."
-    git clone --depth=1 https://github.com/zsh-users/zsh-autosuggestions.git "$dest"
+    echo "Installing $name..."
+    git clone --depth=1 "https://github.com/$repository.git" "$dest"
   fi
 
   chown_target_path "$dest"
@@ -828,11 +746,6 @@ link_p10k_config() {
   local target="$DOTFILES_DIR/zsh/p10k.zsh"
   local dest="$HOME/.p10k.zsh"
 
-  if [ ! -f "$target" ]; then
-    echo "p10k config not found at $target, skipping."
-    return
-  fi
-
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     echo "p10k config already exists at $dest, skipping."
     return
@@ -860,24 +773,16 @@ configure_zsh_common() {
   chown_target_path "$shell_rc"
 }
 
-install_shell() {
-  local shell_name="${1:-$(default_shell_name)}"
-
-  case "$shell_name" in
-  bash) configure_bash_common ;;
-  zsh)
-    install_oh_my_zsh
-    install_powerlevel10k
-    install_zsh_autosuggestions
-    configure_zsh_common
-    ;;
-  *) echo "Default shell is not bash or zsh. Skipping shell setup." ;;
-  esac
+install_zsh() {
+  install_oh_my_zsh
+  install_zsh_addon romkatv/powerlevel10k themes/powerlevel10k
+  install_zsh_addon zsh-users/zsh-autosuggestions plugins/zsh-autosuggestions
+  configure_zsh_common
 }
 
 install_shells() {
-  install_shell bash
-  install_shell zsh
+  configure_bash_common
+  install_zsh
 }
 
 setup_theme_config() {
@@ -955,7 +860,6 @@ link_rex_config() {
 install_configs() {
   mkdir -p "$CONFIG_DIR"
   chown_target_path "$CONFIG_DIR"
-  ensure_gruvim_source
   link_config "gruvim" "nvim"
 
   # Link ghostty config only if ghostty is installed
@@ -995,7 +899,6 @@ main() {
   fi
 
   TARGET_HOME="$(resolve_user_home "$TARGET_USER")"
-  TARGET_SHELL="$(resolve_user_shell "$TARGET_USER")"
   HOME="$TARGET_HOME"
   CONFIG_DIR="$HOME/.config"
   export HOME
@@ -1011,10 +914,10 @@ main() {
     install_shells
     ;;
   bash)
-    install_shell bash
+    configure_bash_common
     ;;
   zsh)
-    install_shell zsh
+    install_zsh
     ;;
   config)
     install_configs
@@ -1024,9 +927,6 @@ main() {
     ;;
   macos)
     install_macos_keymap
-    ;;
-  help | -h | --help)
-    usage
     ;;
   *)
     echo "Unknown target: $target"
