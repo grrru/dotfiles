@@ -17,9 +17,6 @@ return {
     "tombi",
     "vtsls",
     "yaml-language-server",
-    "kotlin-lsp",
-    "gradle-language-server",
-    "terraform-ls",
 
     -- Formatters
     "biome",

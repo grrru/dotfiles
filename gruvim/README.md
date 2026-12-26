@@ -25,8 +25,7 @@ Run `:GruvimMasonInstall` after the first start and after changing the managed l
 - LSP servers: `ansible-language-server`, `bash-language-server`, `basedpyright`,
   `docker-compose-language-service`, `dockerfile-language-server`,
   `gh-actions-language-server`, `gopls`, `jinja-lsp`, `json-lsp`, `lua-language-server`,
-  `marksman`, `ruff`, `tombi`, `vtsls`, `yaml-language-server`, `kotlin-lsp`,
-  `gradle-language-server`, and `terraform-ls`
+  `marksman`, `ruff`, `tombi`, `vtsls`, and `yaml-language-server`
 - Formatters: `biome`, `gdscript-formatter`, `goimports`, `shfmt`, `stylua`, and Ruff's
   formatter
 - Supporting tools: `ansible-lint` and `shellcheck`
