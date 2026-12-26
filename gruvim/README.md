@@ -14,7 +14,7 @@ Neovim configuration, linked to `~/.config/nvim`. Plugin specs live in `lua/plug
 | Formatting | Conform with format-on-save enabled by default |
 | Git | Gitsigns, Snacks Lazygit and Git pickers |
 | UI | Catppuccin, nightfox, lualine, bufferline, Noice, which-key |
-| Markdown | In-buffer rendering and browser preview |
+| Markdown | In-buffer rendering |
 | Sessions and AI | persistence.nvim and Sidekick |
 
 ## Language tooling
@@ -53,9 +53,8 @@ local to the current buffer or `<leader>sk` to search all mappings.
 | `<leader>cf` | Format the current buffer or selection |
 | `<leader>uf` / `<leader>uF` | Toggle format-on-save globally / for the current buffer |
 | `<leader>gg` | Open Lazygit at the Git root |
-| `<leader>gv` / `<leader>gV` / `<leader>gm` | Open working-tree diff / history / main-branch review |
 | `Ctrl-/` | Toggle the terminal |
-| `<leader>cp` / `<leader>um` | Toggle Markdown preview / in-buffer rendering |
+| `<leader>um` | Toggle in-buffer Markdown rendering |
 | `<leader>cv` | Select a Python virtual environment |
 | `<leader>cm` | Open Mason (`:Lazy` manages plugins) |
 
