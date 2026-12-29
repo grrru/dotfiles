@@ -180,7 +180,7 @@ return {
       system_clipboard = {
         sync_with_ring = not vim.env.SSH_CONNECTION,
       },
-      highlight = { timer = 150 },
+      highlight = { on_yank = false, timer = 150 },
     },
     keys = {
       {
