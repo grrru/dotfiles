@@ -89,7 +89,6 @@ printf 'MODE="%s"\nNVIM_COLORSCHEME="%s"\nNVIM_LIGHT_COLORSCHEME="%s"\nNVIM_DARK
   "$NEW_MODE" "$NVIM_COLORSCHEME" "$NVIM_LIGHT_COLORSCHEME" "$NVIM_DARK_COLORSCHEME" >"$STATE_FILE"
 
 # === Ghostty ===
-GHOSTTY_CONFIG="$DOTFILES/ghostty/config"
 GHOSTTY_LOCAL_CONFIG="$DOTFILES/ghostty/theme.local"
 if [ -d "$(dirname "$GHOSTTY_LOCAL_CONFIG")" ]; then
   {
@@ -101,7 +100,6 @@ if [ -d "$(dirname "$GHOSTTY_LOCAL_CONFIG")" ]; then
       printf 'font-thicken = false\n'
     fi
   } >"$GHOSTTY_LOCAL_CONFIG"
-  touch "$GHOSTTY_CONFIG"
   # Ghostty does not reload on file changes; do what Cmd+Shift+, does.
   if ghostty_scriptable; then
     osascript -e 'tell application "Ghostty" to perform action "reload_config" on terminal 1' \
