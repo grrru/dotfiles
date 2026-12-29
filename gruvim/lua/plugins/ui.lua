@@ -77,6 +77,11 @@ return {
           GitSignsChangeInline = { fg = "bg0", bg = "git.add", style = "bold" },
           GitSignsDeleteInline = { fg = "bg0", bg = "git.removed", style = "bold" },
         },
+        nordfox = {
+          ["@variable.parameter"] = { fg = "#e0a5a9" },
+          -- @lsp.type.parameter links to this legacy name.
+          ["@parameter"] = { fg = "#e0a5a9" },
+        },
       },
     },
   },
