@@ -34,6 +34,10 @@ local function nvim_logo_section()
   }
 end
 
+local function git_root()
+  return vim.fs.root(0, ".git") or vim.uv.cwd()
+end
+
 local function toggle_explorer(path)
   local tree = require("nvim-tree.api").tree
   local current_root = require("nvim-tree.core").get_cwd()
@@ -201,14 +205,14 @@ return {
       {
         "<leader><space>",
         function()
-          Snacks.picker.files({ root = false })
+          Snacks.picker.files()
         end,
         desc = "Find Files (cwd)",
       },
       {
         "<leader>ff",
         function()
-          Snacks.picker.files()
+          Snacks.picker.files({ cwd = git_root() })
         end,
         desc = "Find Files (root)",
       },
@@ -230,21 +234,21 @@ return {
       {
         "<leader>sg",
         function()
-          Snacks.picker.grep({ root = false })
+          Snacks.picker.grep()
         end,
         desc = "Grep (cwd)",
       },
       {
         "<leader>sG",
         function()
-          Snacks.picker.grep()
+          Snacks.picker.grep({ cwd = git_root() })
         end,
         desc = "Grep (root)",
       },
       {
         "<leader>sw",
         function()
-          Snacks.picker.grep_word()
+          Snacks.picker.grep_word({ cwd = git_root() })
         end,
         desc = "Visual selection or word (root)",
         mode = { "n", "x" },
@@ -352,8 +356,7 @@ return {
       {
         "<leader>gg",
         function()
-          local root = vim.fs.root(0, { ".git" })
-          Snacks.lazygit({ cwd = root or vim.uv.cwd() })
+          Snacks.lazygit({ cwd = git_root() })
         end,
         desc = "Lazygit (root)",
       },
