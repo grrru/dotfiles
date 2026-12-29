@@ -178,8 +178,3 @@ func writeAtomic(path, content string) error {
 	}
 	return os.Rename(f.Name(), path)
 }
-
-// under 는 path 가 dir 이거나 그 안인지다.
-func under(path, dir string) bool {
-	return path != "" && (path == dir || strings.HasPrefix(path, dir+"/"))
-}

@@ -156,23 +156,6 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// trackerInsert 는 after= 로 시작하는 첫 줄 바로 뒤에 line 을 넣는다. 그런 줄이 없으면 맨 뒤에 넣는다.
-func trackerInsert(dir, after, line string) {
-	var out []string
-	done := false
-	for _, l := range trackerLines(dir) {
-		out = append(out, l)
-		if !done && strings.HasPrefix(l, after+"=") {
-			out = append(out, line)
-			done = true
-		}
-	}
-	if !done {
-		out = append(out, line)
-	}
-	writeAtomic(filepath.Join(dir, trackerName), strings.Join(out, "\n")+"\n")
-}
-
 // setIssueRepo 는 tracker 의 ISSUE_REPO 줄을 바꾼다. 줄이 없으면 ISSUE_NUM 줄 뒤에 넣는다.
 func setIssueRepo(dir, issueRepo string) error {
 	return trackerSet(dir, "ISSUE_REPO", issueRepo, "ISSUE_NUM")

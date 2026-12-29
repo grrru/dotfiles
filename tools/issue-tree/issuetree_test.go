@@ -120,7 +120,9 @@ func TestTrackerID(t *testing.T) {
 	// BRANCH 줄 뒤에 넣은 줄은 BRANCH 줄 바로 뒤에 온다.
 	os.WriteFile(filepath.Join(dir, trackerName), []byte("ISSUE_NUM=1\nBRANCH=issue/1-id\nREPO\t/r/a\t"+dir+"/a_1-id\n"), 0o644)
 	id := newID()
-	trackerInsert(dir, "BRANCH", "ID="+id)
+	if err := trackerSet(dir, "ID", id, "BRANCH"); err != nil {
+		t.Fatal(err)
+	}
 	if len(id) != 16 || treeID(dir) != id {
 		t.Fatalf("treeID = %q, want %q", treeID(dir), id)
 	}
