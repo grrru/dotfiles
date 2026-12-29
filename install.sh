@@ -862,8 +862,8 @@ install_configs() {
   chown_target_path "$CONFIG_DIR"
   link_config "gruvim" "nvim"
 
-  # Link ghostty config only if ghostty is installed
-  if command_exists ghostty; then
+  # Link ghostty config only if ghostty is installed (the Mac app isn't on PATH outside Ghostty)
+  if command_exists ghostty || [ -d /Applications/Ghostty.app ]; then
     link_config "ghostty"
   fi
 
